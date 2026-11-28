@@ -898,7 +898,7 @@ function HelpPage.guideActions()
 end
 function HelpPage.guideBase()
     return {
-        { label = tr("BtnTips", "Show the tips again"), fn = function() for _, id in ipairs({ "now", "people", "camp", "trade", "radio", "welcome", "hoverkey", "noai" }) do M.uiSet("tip." .. id, false) end; if M.momToast then M.momToast(tr("TipsBack", "Each tab shows its tip again the next time you open it.")) end end },
+        { label = tr("BtnTips", "Show the tips again"), fn = function() for _, id in ipairs({ "now", "people", "camp", "trade", "radio", "welcome", "hoverkey", "noai", "voiceIntro" }) do M.uiSet("tip." .. id, false) end; if M.momToast then M.momToast(tr("TipsBack", "Each tab shows its tip again the next time you open it.")) end end },
     }
 end
 

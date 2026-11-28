@@ -9,6 +9,7 @@
 require "ALifeNPCOverhaul/AA_Side"
 local Events, ALifeHealth = ALifeSide.hooks("ui", "ALifeLLMTalk_Voice") -- pre-1.0 MP: one side switch (docs/PLAN-MP.md)
 require "ALifeLLMTalk/ALifeLLMTalk_Main"
+require "ALifeNPCOverhaul/ALifeVoiceCast" -- pre-1.0: locked NPC voices
 if type(ALifeLLMTalk) == "table" then ALifeLLMTalk._file = "Voice"; if ALifeLLMTalk.fileBegin then ALifeLLMTalk.fileBegin("Voice") end end -- 0.5.1.6 perf label
 
 local M = ALifeLLMTalk
@@ -83,6 +84,15 @@ table.insert(M.requestExtras, function(req, player, listener, now)
     if M.settings.voice == false or not (listener and listener.record) then return end
     local age = M.ageOf and M.ageOf(listener.record.uid) or nil
     req.voice = { age = age, sex = req.npc and req.npc.sex or nil }
+    -- pre-1.0: the NPC's locked voice (ALifeVoiceCast: picked once, never re-picked) + volume from distance
+    if type(ALifeVoiceCast) == "table" and type(ALifeVoiceCast.forRequest) == "function" then
+        local d = tonumber(listener.d2) and math.sqrt(listener.d2) or nil
+        if d == nil and player and listener.shell then
+            pcall(function() d = math.sqrt((player:getX() - listener.shell:getX()) ^ 2 + (player:getY() - listener.shell:getY()) ^ 2) end)
+        end
+        local ok, v = pcall(ALifeVoiceCast.forRequest, listener.record.uid, d)
+        if ok and type(v) == "table" then for k, x in pairs(v) do req.voice[k] = x end end
+    end
 end)
 
 if M.settings.voice == nil then M.settings.voice = true end

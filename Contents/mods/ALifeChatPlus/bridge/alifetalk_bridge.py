@@ -3475,7 +3475,7 @@ def run(args):
                 if kind in speak_modes:
                     vz = req.get("voice") or {}
                     voice.speak(req.get("uid") or npc, vz.get("sex") or (req.get("npc") or {}).get("sex"), vz.get("age"),
-                                result["say"], radio=(mode == "radio"))
+                                result["say"], radio=(mode == "radio"), kind=kind, vz=vz)  # pre-1.0: vz = the NPC's locked voice
             if memory is not None and result is not None and not out.get("aborted"):
                 try:
                     memory.record(req, result)  # after the reply file is written: no added latency
@@ -3742,7 +3742,13 @@ def main(argv=None):
     p.add_argument("--whisper-model", dest="whisper_model", default="small.en")
     p.add_argument("--whisper-device", dest="whisper_device", default="cpu", choices=("cpu", "cuda", "auto"))
     p.add_argument("--ptt-key", dest="ptt_key", default="", help="optional global push-to-talk hotkey, e.g. caps lock or f9")
-    p.add_argument("--voices-dir", dest="voices_dir", default="", help="folder with Piper .onnx voices (default: ./voices)")
+    p.add_argument("--voices-dir", dest="voices_dir", default="", help="(old, unused) folder with single-speaker Piper voices")
+    p.add_argument("--voice-dir", dest="voice_dir", default="", help="NPC voices folder (default: LOCALAPPDATA/ALifeNPCOverhaul/voice)")
+    p.add_argument("--tts-model", dest="tts_model", default="", help="Piper multi-speaker model (default: libritts_r in --voice-dir)")
+    p.add_argument("--tts-threads", dest="tts_threads", type=int, default=1, help="CPU threads for NPC voices (1 = lightest)")
+    p.add_argument("--voice-volume", dest="voice_volume", type=int, default=80, help="NPC voice volume 0-100")
+    p.add_argument("--chatter-gap", dest="chatter_gap", type=float, default=20.0, help="seconds between background lines")
+    p.add_argument("--stale-sec", dest="stale_sec", type=float, default=6.0, help="background lines older than this are dropped")
     p.add_argument("--speak-modes", dest="speak_modes", default="reply,radio,gift,react,ambient,chime,banter,death,speak",
                    help="which kinds of NPC lines get a voice")
     p.add_argument("--no-cloud", dest="no_cloud", action="store_true", help="0.5.1: ignore alifeai_cloud.txt (use Ollama)")

@@ -2,6 +2,24 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 28 2026: NPC VOICES (docs/PLAN-VOICE.md). Coded + harness-tested (bridge engine run for real), not played.
+  * People speak their lines out loud (optional, off until turned on in the AI tab > NPC voices). Piper, one voice
+    pack (libritts_r, 904 speakers, CC BY 4.0), 760 kept after a quality pass. Needs the AI helper + AI on.
+  * Each NPC's voice is picked ONCE from who they are (sex, age, personality, speech style) and locked in ModData
+    (ALifeVoiceCast): same voice after reload, tag/setting changes, engine swaps. Change voice / admin reset only.
+    No twins (voiceTwinCost). Settings voiceCast, voiceAgeYoung, voiceAgeOld, voicePick, voiceTwinCost, voiceNear,
+    voiceRange, voicePitchJitter.
+  * Speech bubble lasts as long as the voice (ALifeVoiceBubble): voice end + linger, never under the reading minimum,
+    pages turn with the voice. Settings voiceBubbleFit, voiceBubbleLingerMs, voiceBubbleMinMs, voicePushPollMs.
+  * Smooth + light (bridge/alifetalk_tts.py): own process at BelowNormal priority, 1 CPU thread, warm at start,
+    sentence by sentence (first sound ~0.2 s), even loudness, fades, the one you talk to first, old chatter dropped,
+    fixed lines cached, radio filter, quieter further away. Measured: ~190 MB RAM, ~10% of one core while talking.
+  * Setup in game: AI tab > NPC voices: one popup, the helper installs a private Python + Piper + the voice pack into
+    LOCALAPPDATA\ALifeNPCOverhaul\voice (resume, sha256), progress in the tab, sample, volume, CPU use, background
+    talk gap, game-first priority, remove files. New helper actions voice_install / voice_remove / voice_sample.
+  * One-time popup (ALifeWelcome) explaining NPC voices and what to do (helper running or not).
+  * Dev tools (not shipped): tools/voice-tag (synth, measure, tag).
+
 - Nov 27 2026: FANCY UI (docs/PLAN-UI-FANCY.md). Coded + harness-tested (SP + MP round trips), not played.
   * NEW client/ALifeNPCOverhaul/ALifeFx.lua: shared kit (settings rows at load, easing, world -> screen, icons,
     sounds, one click-through screen layer for everything drawn over the world, portraits).

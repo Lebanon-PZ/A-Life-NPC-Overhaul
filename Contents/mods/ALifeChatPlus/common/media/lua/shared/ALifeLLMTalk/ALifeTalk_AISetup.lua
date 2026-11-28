@@ -258,7 +258,7 @@ function K.text()
     if K.advOpen then
         out[#out + 1] = " <LINE> " .. GOLD .. tr("AdvTitle", "ADVANCED") .. TXT .. "  " .. GREY .. tr("AdvTag", "(a change restarts the AI: about a minute without AI replies)") .. TXT .. " <LINE> "
         for _, a in ipairs(A.ADV) do
-            if a.key ~= "ptt" then
+            if a.key ~= "ptt" and not a.voice then
                 local t = ADV_TEXT[a.key]
                 local v = K.advValue(a.key)
                 out[#out + 1] = tr("Adv_" .. a.key, t[1]) .. ": " .. GOLD .. esc(a.model and short(v) or v) .. TXT
@@ -277,6 +277,7 @@ function K.text()
             out[#out + 1] = tr("CloudOff", "Off. Press Cloud AI to use one instead of your PC.") .. " <LINE> "
         end
     end
+    if s.helper == "up" then out[#out + 1] = K.voiceText(s) end -- pre-1.0: NPC voices
     out[#out + 1] = " <LINE> " .. GOLD .. tr("GameTitle", "IN THIS GAME") .. TXT .. "  " .. GREY .. tr("GameTag", "(kept with this world; beats the sandbox page)") .. TXT .. " <LINE> "
     out[#out + 1] = tr("GameWait", "They wait for the AI {1} s, then answer with A-Life's own line.", K.waitSec()) .. " <LINE> "
     out[#out + 1] = tr("GameLang", "They speak: {1}.", esc(K.langName())) .. "  " .. tr("GameVoice", "Voice (talk out loud, NPC voices): {1}.", M.settings.voice == false and tr("Off", "off") or tr("On", "on")) .. " <LINE> "
@@ -369,6 +370,113 @@ function K.advMenu(cm, key)
     end)
     tip(back, tr("TipBackDefault", "Uses model.txt, or the built-in default."))
 end
+----------------------------------------------------------------------------------------------------------------
+-- pre-1.0: NPC VOICES (docs/PLAN-VOICE.md). Installed by the helper into LOCALAPPDATA/ALifeNPCOverhaul/voice.
+----------------------------------------------------------------------------------------------------------------
+local VOICE_WORD = { on = "on", waiting = "on (starts with the AI)", missing = "not installed", off = "off", off_installed = "off" }
+function K.voiceJob(s)
+    local job = s and s.job or nil
+    if job and (job.action == "voice_install" or job.action == "voice_remove" or job.action == "voice_sample") then return job end
+    return nil
+end
+function K.voiceWord(s)
+    local job = K.voiceJob(s)
+    if job and job.state == "running" and job.action == "voice_install" then return tr("VoiceSettingUp", "setting up {1}%", math.floor(job.progress or 0)) end
+    local v = s and s.npcVoice or "off"
+    return tr("VoiceWord_" .. tostring(v), VOICE_WORD[v] or "off")
+end
+function K.voiceText(s)
+    local out = " <LINE> " .. GOLD .. tr("VoiceTitle", "NPC VOICES") .. TXT .. "  " .. GREY .. tr("VoiceTag", "(your PC: about 200 MB of memory, light CPU, no graphics card)") .. TXT .. " <LINE> "
+    local job = K.voiceJob(s)
+    local v = s.npcVoice or "off"
+    if job and job.state == "running" and job.action == "voice_install" then
+        return out .. tr("VoiceInstalling", "Setting up: {1} ({2}). You can keep playing.", jobLine(job), esc(job.msg or "")) .. " <LINE> "
+    end
+    if job and job.state == "failed" and job.t and nowMs() - job.t < 600000 then
+        out = out .. RED .. tr("VoiceFailed", "Didn't work: {1}", esc(job.msg or "?")) .. TXT .. " <LINE> "
+    end
+    if v == "on" then return out .. GREEN .. tr("VoiceOn", "On. Each person keeps the same voice for good.") .. TXT .. " <LINE> " end
+    if v == "waiting" then return out .. tr("VoiceWaiting", "Installed. Voices start with the AI (it needs the AI on).") .. " <LINE> " end
+    if v == "missing" then return out .. YELLOW .. tr("VoiceMissing", "On, but not downloaded yet. NPC voices > Download.") .. TXT .. " <LINE> " end
+    return out .. tr("VoiceOff", "Off. Press NPC voices to turn them on (one download, about 150 MB).") .. " <LINE> "
+end
+function K.voiceSet(key, value) A.voiceSet(playerOf(), key, value) end
+-- first switch-on: say what it downloads, then go
+function K.voiceConfirm()
+    local text = " <SIZE:medium> " .. tr("VoiceAskT", "Turn on NPC voices?") .. " <LINE> <SIZE:small> "
+        .. tr("VoiceAsk", "The AI helper downloads the voice engine (Piper) and one voice pack with hundreds of voices: about 150 MB, a minute or two. It goes in its own folder on your PC (not your Steam folder, not your own Python). <LINE> <LINE> After that, people speak their lines out loud, each with their own voice for good. About 200 MB of memory and a little CPU while someone talks; no graphics card. Off again any time; NPC voices > Remove frees the space. <LINE> <LINE> Download now?")
+    local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+    local w, h = math.min(560, sw - 40), math.min(330, sh - 40)
+    local modal = ISModalRichText:new((sw - w) / 2, (sh - h) / 2, w, h, text, true, nil, function(_, button)
+        if button and button.internal == "YES" then
+            local setup = K.setup(); setup.npc_voice = "on"
+            K.send("voice_install", nil, setup)
+        end
+    end)
+    modal:initialise(); modal:addToUIManager()
+end
+function K.voiceMenu(cm)
+    local s = A.last or {}
+    local v = s.npcVoice or "off"
+    local job = K.voiceJob(s)
+    local busy = s.job and s.job.state == "running"
+    local installed = A.voiceInstalled(s)
+    local onNow = v == "on" or v == "waiting" or v == "missing"
+    if not onNow then
+        local o = cm:addOption(installed and tr("VoiceTurnOn", "Turn on") or tr("VoiceDownload", "Turn on (download about 150 MB)"), nil, function()
+            if installed then K.voiceSet("npc_voice", "on") else K.voiceConfirm() end
+        end)
+        tip(o, tr("TipVoiceOn", "People speak their lines out loud. Each one gets a voice that fits them, picked once and kept for good."))
+        if busy and not installed then o.notAvailable = true end
+    else
+        if v == "missing" then
+            local d = cm:addOption(tr("VoiceDownloadNow", "Download (about 150 MB)"), nil, function() K.send("voice_install") end)
+            tip(d, tr("TipVoiceDl", "The helper downloads the voice engine and the voice pack. A minute or two; you can keep playing."))
+            if busy then d.notAvailable = true end
+        end
+        local o = cm:addOption(tr("VoiceTurnOff", "Turn off"), nil, function() K.voiceSet("npc_voice", "off") end)
+        tip(o, tr("TipVoiceOff", "Text only again. The voice files stay, so turning back on is instant. Everyone keeps their voice."))
+    end
+    if installed then
+        local o = cm:addOption(tr("VoiceSample", "Play a sample"), nil, function() K.send("voice_sample") end)
+        tip(o, tr("TipVoiceSample", "A short line in a random voice, so you can check the volume."))
+        if busy then o.notAvailable = true end
+    end
+    local function sub(label, key, words, tipText)
+        local opt = cm:addOption(label, nil, nil)
+        tip(opt, tipText)
+        local m = ISContextMenu:getNew(cm)
+        cm:addSubMenu(opt, m)
+        local a = A.advOf(key)
+        local cur = K.advValue(key)
+        for _, x in ipairs(a.choices or a.words) do
+            local name = words and words[x] or tostring(x)
+            m:addOption(name .. (x == a.default and (" " .. tr("Default", "(default)")) or "") .. (x == cur and " *" or ""), nil, function() K.voiceSet(key, x) end)
+        end
+    end
+    sub(tr("VoiceVolume", "Volume: {1}%", K.advValue("voice_volume")), "voice_volume", nil,
+        tr("TipVoiceVolume", "How loud the voices are. Further away is quieter on top of this."))
+    sub(tr("VoiceCpu", "CPU use: {1}", K.advValue("voice_threads")), "voice_threads",
+        { [1] = tr("Cpu1", "1 core (lightest)"), [2] = tr("Cpu2", "2 cores"), [4] = tr("Cpu4", "4 cores (fastest start)") },
+        tr("TipVoiceCpu", "How many CPU cores a voice may use while it's being made. 1 is plenty on most PCs and leaves the game alone."))
+    sub(tr("VoiceGap", "Background talk: every {1} s", K.advValue("voice_gap")), "voice_gap",
+        { [0] = tr("Gap0", "no limit") }, tr("TipVoiceGap", "People chatting among themselves get a voice at most this often. Whoever talks to you is always voiced."))
+    sub(tr("VoicePrio", "Game first: {1}", K.advValue("bridge_priority") == "normal" and tr("No", "no") or tr("Yes", "yes")), "bridge_priority",
+        { below = tr("PrioBelow", "yes (the AI and voices wait for the game)"), normal = tr("PrioNormal", "no (same as the game)") },
+        tr("TipVoicePrio", "Yes: Windows always lets the game go first, so the AI and voices never make it stutter."))
+    if installed then
+        local o = cm:addOption(tr("VoiceRemove", "Remove voice files (frees about 150 MB)"), nil, function()
+            K.voiceSet("npc_voice", "off"); K.send("voice_remove")
+        end)
+        tip(o, tr("TipVoiceRemove", "Deletes the voice engine and voice pack from your PC. Everyone keeps their voice for when you turn it back on."))
+        if busy then o.notAvailable = true end
+    end
+    if job and job.state == "failed" then
+        local o = cm:addOption(tr("VoiceRetry", "Retry"), nil, function() K.send(job.action == "voice_remove" and "voice_remove" or "voice_install") end)
+        tip(o, esc(job.msg or ""))
+    end
+end
+
 function K.helperHelp(copied)
     local text = " <SIZE:medium> " .. tr("HelpHelperT", "Start the AI helper") .. " <LINE> <SIZE:small> "
         .. (copied and (tr("Copied", "Couldn't open the folder for you, so its path is on your clipboard: Windows key + E, click the address bar, Ctrl+V, Enter.") .. " <LINE> <LINE> ") or "")
@@ -439,6 +547,11 @@ function K.actions(menuAt)
             tip = tr("TipAuto", "On: the helper starts quietly when Windows starts and waits for the game (it uses almost nothing until the game opens). Off: run \"Restart AI helper.cmd\" yourself before playing. Click to switch."),
             fn = function() K.send("autostart", on and "off" or "on") end })
     end
+    if up then -- pre-1.0: NPC voices
+        add({ label = tr("BtnNpcVoice", "NPC voices: {1}", K.voiceWord(s)), accent = s.npcVoice == "missing",
+            tip = tr("TipNpcVoice", "People speak their lines out loud, each with their own voice for good. Runs on your PC: about 200 MB of memory, a little CPU while someone talks, no graphics card. One download, about 150 MB. Needs the AI on. Click for on/off, volume, CPU use, a sample, or to remove it."),
+            fn = function(win, btn) K.voiceMenu(menuAt(win, btn)) end })
+    end
     if up and M.settings.voice ~= false then
         add({ label = tr("BtnPtt", "Talk key: {1}", tr("Word_" .. tostring(K.advValue("ptt")), tostring(K.advValue("ptt")))),
             tip = ADV_TEXT.ptt[2] .. " <LINE> " .. tr("AdvRestart", "Restarts the AI."),
@@ -471,7 +584,7 @@ function K.actions(menuAt)
     end
     if K.advOpen and up then
         for _, a in ipairs(A.ADV) do
-          if a.key ~= "ptt" then
+          if a.key ~= "ptt" and not a.voice then
             local t = ADV_TEXT[a.key]
             add({ label = tr("Adv_" .. a.key, t[1]), tip = tr("AdvTip_" .. a.key, t[2]) .. " <LINE> " .. tr("AdvRestart", "Restarts the AI."),
                 fn = function(win, btn) K.advMenu(menuAt(win, btn), a.key) end })

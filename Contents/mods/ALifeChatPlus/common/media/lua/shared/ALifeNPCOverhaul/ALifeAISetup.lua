@@ -23,7 +23,8 @@ A.FILES = { status = "alifeai_status.txt", models = "alifeai_models.txt", job = 
     cmd = "alifeai_cmd.txt", setup = "alifeai_setup.txt", game = "alifeai_doctor_game.txt" }
 -- the fixed action list (the helper has the same list and ignores anything else)
 A.ACTIONS = { pull = "model", delete = "model", pick = "none", warm = "none", test = "none", restart = "none",
-    doctor = "none", get_ollama = "none", autostart = "onoff", power = "onoff" }
+    doctor = "none", get_ollama = "none", autostart = "onoff", power = "onoff",
+    voice_install = "none", voice_remove = "none", voice_sample = "none" } -- pre-1.0: NPC voices (docs/PLAN-VOICE.md)
 -- settings (kept with the mod's settings; these are the defaults)
 A.DEFAULTS = {
     aiSetupTab = true,      -- the AI tab in the A-Life window
@@ -45,6 +46,13 @@ A.ADV = {
     { key = "profile", default = "auto", words = { "auto", "lite", "normal", "full" } },
     { key = "ptt", default = "CapsLock", words = { "CapsLock", "Mouse4", "Mouse5", "MiddleMouse", "RightCtrl", "RightAlt",
         "ScrollLock", "Pause", "Backtick", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12" }, letter = true },
+    -- pre-1.0: NPC voices (this PC). voice = shown in the NPC voices menu, not the Advanced list; a change restarts
+    -- only the chat bridge (the helper sees it within 5 s), no command needed.
+    { key = "npc_voice", default = "off", words = { "off", "on" }, voice = true },
+    { key = "voice_volume", default = 80, choices = { 20, 40, 60, 80, 100 }, voice = true },
+    { key = "voice_threads", default = 1, choices = { 1, 2, 4 }, voice = true },
+    { key = "voice_gap", default = 20, choices = { 0, 10, 20, 40, 60, 120 }, voice = true },
+    { key = "bridge_priority", default = "below", words = { "below", "normal" }, voice = true },
 }
 -- known-good models (same list as model.txt). gb = download size, vram = GB of video memory, speed 1 (slow) - 3 (fast)
 A.KNOWN = {
@@ -236,6 +244,7 @@ function A.state(player)
         s.ollama, s.model, s.bridge, s.talk, s.cloud = st.ollama, st.model, st.bridge, st.talk, st.cloud
         s.modelName, s.helperVer, s.fallback = st.model_name, st.helper, st.fallback
         s.autostart = st.autostart
+        s.npcVoice = st.npc_voice -- pre-1.0: off / off_installed / missing / waiting / on
         s.power = st.power == "off" and "off" or "on" -- the AI switch (alifeai_off.flag): off = nothing is started
         s.bridgeErr = st.bridge_error and string.sub(st.bridge_error, 1, 160) or nil
         s.talkErr = st.talk_error and string.sub(st.talk_error, 1, 160) or nil
@@ -413,6 +422,30 @@ function A.writeCloud(c)
     return true, nil
 end
 
+-- pre-1.0: NPC voices choices (alifeai_setup.txt only; the helper picks them up itself, no command)
+function A.voiceSet(player, key, value)
+    if not A.isHost(player) then return false, "notHost" end
+    local a = A.advOf(key)
+    if a == nil or not a.voice then return false, "bad" end
+    local setup = A.readSetup()
+    if value == nil then setup[key] = nil
+    else
+        local v = A.cleanAdv(key, value)
+        if v == nil then return false, "bad" end
+        setup[key] = v
+    end
+    if not A.writeSetup(setup) then return false, "write" end
+    log("NPC voices: " .. key .. " = " .. tostring(value))
+    A.ask(player)
+    return true, nil
+end
+-- installed already? (helper status says so)
+function A.voiceInstalled(s)
+    s = s or A.last
+    local v = type(s) == "table" and s.npcVoice or nil
+    return v == "on" or v == "waiting" or v == "off_installed"
+end
+
 -- the tab's two calls: always this PC's files (pre-1.0: no "aiSetupAsk" / "aiSetupDo" round trip to the server any more)
 function A.ask(player)
     A.last = A.state(player)
@@ -426,4 +459,4 @@ function A.act(player, args)
     if ok then A.ask(player) end
     return ok, why
 end
-log("ready v" .. A.VERSION .. ": AI tab logic, helper command channel (10 fixed actions), each player's own PC in MP")
+log("ready v" .. A.VERSION .. ": AI tab logic, helper command channel (13 fixed actions), each player's own PC in MP, NPC voices")

@@ -428,8 +428,32 @@ function K.pageText()
         out[#out + 1] = "Your radio: " .. esc(tostring(r.t)) .. ", " .. (r.on and "on" or (RED .. "off" .. TXT)) .. ", "
             .. (r.p > 0 and (r.p < 0.15 and "battery low" or "battery fine") or (RED .. "battery dead" .. TXT)) .. ", on " .. W.mhz(r.c) .. " <LINE> "
     end
+    -- pre-1.0 radio: what the air calls you (ALifeNewsName), words only
+    local nn = type(ALifeRemote) == "table" and fn(ALifeRemote, "get") and ALifeRemote.get("newsName", player) or nil
+    if type(nn) == "table" and type(nn.name) == "string" and nn.name ~= "" then
+        out[#out + 1] = head("On the air")
+        out[#out + 1] = "They call you " .. GOLD .. esc(nn.name) .. TXT .. ". " .. DIM .. esc(tostring(nn.spread or "")) .. TXT
+            .. ((nn.prev ~= nil and nn.prev ~= "") and (" " .. DIM .. "(They used to say " .. esc(nn.prev) .. ".)" .. TXT) or "") .. " <LINE> "
+    end
     out[#out + 1] = "Your people's channel: " .. (K.baseCh and W.mhz(K.baseCh) or (DIM .. "not set (your first call to one of yours sets it)" .. TXT)) .. " <LINE> "
     out[#out + 1] = DIM .. "To reach someone they need a radio of their own (or the base's set, at home), switched on with charge, on the channel you're on, and within the weaker radio's range. Strangers' channels you only get if they swap with you (ask them: \"what's your channel?\"). Hostiles on your channel can hear you." .. TXT .. " <LINE> "
+    -- pre-1.0 radio: the notebook (ALifeRadioNotebook)
+    local book = type(ALifeRemote) == "table" and fn(ALifeRemote, "get") and ALifeRemote.get("radioNotebook", player) or nil
+    if type(book) == "table" and W.setting("radioNotebook") ~= false then
+        out[#out + 1] = head("Notebook")
+        if #book == 0 then
+            out[#out + 1] = DIM .. "Nothing yet. Scan the dial with a radio on: voices you catch get written down here." .. TXT .. " <LINE> "
+        end
+        for _, row in ipairs(book) do
+            if type(row) == "table" then
+                local who = (row.who ~= nil and row.who ~= "") and esc(row.who) or (DIM .. "just your note" .. TXT)
+                out[#out + 1] = GOLD .. esc(tostring(row.mhz)) .. TXT .. "  " .. who .. ((row.last ~= nil and row.last ~= "") and ("  " .. DIM .. "last heard " .. esc(row.last) .. TXT) or "") .. " <LINE> "
+                if row.auto ~= nil and row.auto ~= "" then out[#out + 1] = "    " .. esc(row.auto) .. " <LINE> " end
+                if row.said ~= nil and row.said ~= "" then out[#out + 1] = "    " .. DIM .. "\"" .. esc(row.said) .. "\"" .. TXT .. " <LINE> " end
+                if row.note ~= nil and row.note ~= "" then out[#out + 1] = "    " .. GOLD .. "Your note: " .. TXT .. esc(row.note) .. " <LINE> " end
+            end
+        end
+    end
     out[#out + 1] = head("People you can call")
     if #(K.contacts or {}) == 0 then
         out[#out + 1] = DIM .. "Nobody yet." .. TXT .. " <LINE> "
@@ -466,6 +490,27 @@ function K.swapMenu(cm, player)
         end
     end
 end
+-- pre-1.0 radio: your own line in the notebook on the frequency your radio is on
+function K.noteFreq(player)
+    local r = K.myRadio(player)
+    if r == nil or tonumber(r.c) == nil then
+        if fn(M, "momToast") then pcall(M.momToast, "Turn a radio on first: the note goes on the frequency it's tuned to.") end
+        return
+    end
+    local f = math.floor(r.c)
+    local cur = ""
+    local book = type(ALifeRemote) == "table" and fn(ALifeRemote, "get") and ALifeRemote.get("radioNotebook", player) or nil
+    for _, row in ipairs(type(book) == "table" and book or {}) do if type(row) == "table" and tonumber(row.f) == f then cur = tostring(row.note or "") end end
+    pcall(function()
+        local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+        local w, h = math.min(480, sw - 40), math.min(180, sh - 40)
+        local box = ISTextBox:new((sw - w) / 2, (sh - h) / 2, w, h, "Your note on " .. W.mhz(f) .. " (leave empty to delete it)", cur, nil, function(_, button)
+            if button.internal ~= "OK" then return end
+            ALifeCmd.send(player, "radioNote", { f = f, t = button.parent.entry:getText() })
+        end)
+        box:initialise(); box:addToUIManager()
+    end)
+end
 function K.addTab()
     if K.tabAdded then return true end
     local kit = M.winKit
@@ -478,6 +523,7 @@ function K.addTab()
             { label = "Call someone", accent = true, fn = function(win, b) local p = playerOf(); K.refresh(p); K.callMenu(kit.menuAt(win, b), p) end },
             { label = "Swap channels", fn = function(win, b) K.swapMenu(kit.menuAt(win, b), playerOf()) end },
             { label = "Use my channel as ours", fn = function() K.useMyChannel(playerOf()) end },
+            { label = "Note this frequency", fn = function() K.noteFreq(playerOf()) end },
             { label = "Refresh", fn = function() K.refresh(playerOf()) end },
         }
     end

@@ -76,6 +76,7 @@ K.DEFAULTS = {
     storyLeadGap = 3,         -- 0.9.1: days between leads
     storyStallDays = 30,      -- 0.9.1: a story nobody moved this many days ends itself (they let it go, or turn bitter)
     questFirstWave = true,    -- 0.9.1: prodigal, survivor's guilt, second chance, medicine run, winter coming
+    questHam = true,          -- pre-1.0 radio: an allied group with no ham radio asks you for one (then a generator if they can't power it)
     questHurtBelow = 60,      -- 0.9.1: medicine run: someone of theirs below this % health
     questHurtReach = 40,      -- 0.9.1: medicine run: that someone is this close to the giver (tiles)
 }
@@ -600,6 +601,9 @@ K.MEDS = { "Base.Antibiotics", "Base.Pills", "Base.Disinfectant", "Base.AlcoholB
 K.BANDAGES = { "Base.Bandage", "Base.AlcoholBandage" }
 K.WARM = { "Base.Jacket_Padded", "Base.Jacket_PaddedDOWN", "Base.Jumper_RoundNeck", "Base.Jumper_PoloNeck", "Base.Hat_WinterHat", "Base.Hat_WoolyHat", "Base.Scarf_White" }
 K.WOOD = { "Base.Log", "Base.Firewood" }
+-- pre-1.0 radio (PLAN-RADIO, Joe Nov 28): a ham set makes a colony
+K.HAMS = { "Base.HamRadio1", "Base.HamRadio2", "Base.HamRadioMakeShift" }
+K.GENERATORS = { "Base.Generator", "Base.Generator_Yellow", "Base.Generator_Blue", "Base.Generator_Old" }
 
 K.TASKS = {
     want("want_smokes", { title = "Something to smoke", report = "Here, something to smoke", ask = "You look like you're dying for a smoke",
@@ -708,6 +712,15 @@ K.TASKS = {
         impact = "Pays for warm clothes and wood", summary = "Winter's close and they've nothing warm. Bring something warm to wear and wood for the fire",
         find = "Find warm clothes and wood", turn = { item(K.WARM, 1), item(K.WOOD, 3) }, lack = K.WARM, place = "store", reward = "trade",
         tier = "uncommon", hours = 72 }),
+    -- pre-1.0 radio: an allied group with no ham set (ALifeRadioHam: no radio = deaf to the air), then power for it
+    want("want_ham", { title = "A radio for the group", report = "Here's your radio", ask = "How do you hear from anyone out here?",
+        impact = "Their group pays for a ham radio", summary = "Their group has no ham radio. No radio, no word from anyone. Bring them one",
+        find = "Find a ham radio", turn = { item(K.HAMS, 1) }, place = "house", reward = "trade", tier = "common", hours = 120,
+        giver = { "civ", "work", "rescue", "law", "mil", "out" } }),
+    want("want_generator", { title = "Power for the radio", report = "Here's a generator", ask = "Got that radio working?",
+        impact = "Their group pays for a generator", summary = "The ham radio you brought needs power and the grid's dead. Bring them a generator",
+        find = "Find a generator", turn = { item(K.GENERATORS, 1) }, place = "house", reward = "trade", tier = "common", hours = 168,
+        giver = { "civ", "work", "rescue", "law", "mil", "out" } }),
     { id = "story_prodigal", alcp = { kind = "persuade", story = "prodigal", tier = "common" }, report = "They came home",
         title = "The prodigal", glyph = "escort", family = "rescue", giver = { "civ", "work", "rescue", "law", "mil", "out", "raid" },
         repMin = 2, hours = 96, reward = "favor", summary = "{name} walked out on them, angry, and went with other people. Find them and ask them home",
@@ -794,6 +807,12 @@ K.LINES = {
     want_winter = { pitch = { "Winter's close and we've nothing warm. Coats, wood, anything", "We won't make it through the cold like this" },
         yes = { "Before the first snow, if you can" }, no = { "We'll burn the furniture, then" }, nudge = { "It's getting colder every night" },
         done = { "We might see spring after all", "That's the difference between living and not. Thank you" }, lapse = { "We made do. Barely" } },
+    want_ham = { pitch = { "We've got no radio. No word from anyone. We don't even know who's out there", "Find us a ham radio. A real set. We're deaf out here without one" },
+        yes = { "Bring it here, we'll set it up" }, no = { "Then we keep sitting in the dark" }, nudge = { "Any luck with a radio?" },
+        done = { "A real set. Now we can hear the world again. Thank you", "First thing tonight, we're turning it on. Thank you" }, lapse = { "Forget the radio. We'll manage" } },
+    want_generator = { pitch = { "The radio you brought is dead weight with the grid gone. We need a generator", "We can't power that set. A generator would change everything" },
+        yes = { "We'll find the fuel ourselves" }, no = { "Then it sits there, quiet" }, nudge = { "Still no power for the radio" },
+        done = { "It hums. The radio's alive. You did that", "Power. Real power. Thank you" }, lapse = { "We'll find another way" } },
     story_prodigal = { pitch = { "{name} left after we fought. Went with other people. I want them home", "Find {name}. Tell them I was wrong. Ask them to come home" },
         yes = { "Tell them I'm sorry. Tell them first" }, no = { "Maybe they don't want to come anyway" },
         nudge = { "Any word from {name}?", "I keep the door open for {name}" },
@@ -904,7 +923,41 @@ function K.month()
     pcall(function() m = getGameTime():getMonth() end)
     return num(m, 6)
 end
+-- pre-1.0 radio: the ham quests. Their group is allied with you (standing "welcome") and: no ham radio in their
+-- stash -> want_ham; a ham but no power (no generator, grid off) -> want_generator.
+K.HAM_NEED = { want_ham = "ham", want_generator = "power" }
+function K.hamGroupOf(record)
+    local M = ALifeLLMTalk
+    if record == nil or type(M) ~= "table" or not fn(M, "nbOfMember") then return nil end
+    local ok, b = pcall(M.nbOfMember, tostring(record.uid))
+    return ok and type(b) == "table" and b.status == "active" and b or nil
+end
+function K.stashHas(b, types)
+    local M = ALifeLLMTalk
+    if not fn(M, "nbStashList") or not fn(M, "nbHavenOf") then return false end
+    local ok, l = pcall(function() return M.nbStashList(M.nbHavenOf(b)) end)
+    local want = {}
+    for _, t in ipairs(types) do want[t] = true end
+    for _, e in ipairs(ok and type(l) == "table" and l or {}) do if want[tostring(type(e) == "table" and e.type or e)] then return true end end
+    return false
+end
+function K.hamNeedOk(def, record)
+    local need = K.HAM_NEED[def.id]
+    if not K.on("questHam") then return false end
+    local b = K.hamGroupOf(record)
+    if b == nil then return false end
+    local M = ALifeLLMTalk
+    local player = K.curPlayer or ALifeSide.cur or (fn(M, "you") and M.you() or nil)
+    if not fn(M, "nbStanding") then return false end
+    local okS, tier = pcall(M.nbStanding, b, player)
+    if not okS or tier ~= "welcome" then return false end
+    local HM = ALifeRadioHam
+    if need == "ham" then return not K.stashHas(b, K.HAMS) end
+    if need == "power" then return K.stashHas(b, K.HAMS) and type(HM) == "table" and fn(HM, "hasHam") and not HM.hasHam(b) end
+    return false
+end
 function K.needOk(def, record)
+    if K.HAM_NEED[def.id] then return K.hamNeedOk(def, record) end
     local need = K.FIRST_WAVE[def.id]
     if need == nil then return true end
     if not K.on("questFirstWave") then return false end
@@ -1576,6 +1629,39 @@ function K.carryFromGiver(Board, rowDef, record, shell, player)
     return false
 end
 
+-- the radio / generator you handed over goes to their place: the real depot box when it's loaded (a real move), else
+-- their stash on paper (the same item, out of the giver's pack). Then it counts (ALifeRadioHam re-reads at once).
+function K.hamDeposit(def, record)
+    local M = ALifeLLMTalk
+    local b = K.hamGroupOf(record)
+    if b == nil then return false end
+    local types = def.id == "want_ham" and K.HAMS or K.GENERATORS
+    local shell = K.shellOf(record.uid)
+    local inv = call(shell, "getInventory")
+    local it = nil
+    for _, t in ipairs(types) do
+        local list = call(inv, "getAllTypeRecurse", t)
+        if num(call(list, "size"), 0) > 0 then it = list:get(0); break end
+    end
+    local moved = false
+    if it ~= nil then
+        local box = K.groupStash(record)
+        local from = call(it, "getContainer") or inv
+        if box ~= nil then moved = K.move(it, from, box) end
+        if not moved and fn(M, "nbStashList") and fn(M, "nbHavenOf") then
+            local list = M.nbStashList(M.nbHavenOf(b), true)
+            if type(list) == "table" and from ~= nil and pcall(from.Remove, from, it) then
+                sendMove("remove", from, it)
+                list[#list + 1] = { type = tostring(call(it, "getFullType") or types[1]) }
+                moved = true
+            end
+        end
+    end
+    local HM = ALifeRadioHam
+    if type(HM) == "table" then if HM.cache then HM.cache[b.id] = nil end; if HM.hamCache then HM.hamCache[b.id] = nil end end
+    if fn(M, "nbEvent") then pcall(M.nbEvent, b, def.id == "want_ham" and "Set up the ham radio you brought them" or "Got the generator you brought them running", "work") end
+    return moved
+end
 function K.afterReward(player, job, def, record, style)
     local pa = PA()
     local Board = pa.TaskBoard
@@ -1605,6 +1691,7 @@ function K.afterReward(player, job, def, record, style)
         if type(s.chains) == "table" then s.chains[tostring(mem(record or {}).groupId or (record and record.uid))] = nil end
     end
     if type(def) == "table" and type(def.alcp) == "table" and def.alcp.kind == "company" and record ~= nil then K.walk(player, record, true) end
+    if type(def) == "table" and K.HAM_NEED[def.id] and record ~= nil then pcall(K.hamDeposit, def, record) end
     if job and job.auto == true or record == nil then return end
     local got = {}
     local shell = K.payShell or K.shellOf(record.uid)

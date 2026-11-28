@@ -47,6 +47,7 @@ K.ROWS = {
     { "questOddsUncommon", "Tasks: chance a giver brings up an uncommon task on a day (0-100)", { 25, 50, 75, 100 } },
     { "questOddsRare", "Tasks: chance for a rare task (0-100)", { 10, 25, 50, 100 } },
     { "questOddsVeryRare", "Tasks: chance for a very rare task (0-100)", { 5, 10, 25, 100 } },
+    { "questHam", "Tasks: an allied group with no ham radio asks you for one (then a generator, if they can't power it)" },
     { "questCompany", "Tasks: settlers want company on a run, or a quiet walk (they walk with you)" },
     { "questHandBack", "Tasks: their people ask for someone you hold back" },
     { "questChains", "Tasks: someone of theirs you found with another group: their people ask you to bring them home" },

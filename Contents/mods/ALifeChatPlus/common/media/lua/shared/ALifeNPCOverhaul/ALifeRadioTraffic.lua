@@ -2,7 +2,8 @@
 -- With a two-way radio on, you sometimes catch other groups talking - real groups A-Life is running off-screen,
 -- in range of your set, saying what they're actually doing: the scavenging run they're on and where, what they're
 -- short of, their morale, what's going around (including about you, if word has reached them). The AI writes it from
--- their real state; it shows as radio chatter like your base's replies. Nothing about you is ever sent to them.
+-- their real state (templates when the AI is off, pre-1.0 radio R1); it shows as radio chatter like your base's replies.
+-- Nothing about you is ever sent to them.
 
 require "ALifeNPCOverhaul/AA_Side"
 local TAG = "[ALifeRadioTraffic]"
@@ -36,9 +37,35 @@ function RT.candidates(player, range)
     return out
 end
 
+-- no-AI chatter: who they are, what they're doing, what they're short of (all real)
+RT.T = {
+    open = { "%s here, %d of us out.", "This is %s, checking in. %d heads.", "%s. All %d accounted for." },
+    task = { "On a run - %s.", "Busy. %s.", "We're %s." },
+    short = { "Short on %s.", "Anybody spare %s?", "Running low on %s." },
+    good = { "Doing all right out here.", "Quiet so far.", "Nothing to report." },
+    low = { "Spirits are down.", "Long day. Long week.", "People are tired." },
+    close = { "Out.", "Over.", "Stay safe." },
+}
+local function pickT(l) return l[roll(#l) + 1] end
+function RT.template(s, n, needs)
+    local out = {}
+    local name = tostring(s.name or factionTitle(s.factionId))
+    out[#out + 1] = string.format(pickT(RT.T.open), name, n)
+    local task = type(s.task) == "table" and s.task.label or nil
+    if task ~= nil and task ~= "" then out[#out + 1] = string.format(pickT(RT.T.task), tostring(task)) end
+    local short = {}
+    for _, k in ipairs({ "food", "water", "ammo", "meds" }) do if (tonumber(needs[k]) or 50) < 25 then short[#short + 1] = k end end
+    if #short > 0 then out[#out + 1] = string.format(pickT(RT.T.short), table.concat(short, " and "))
+    elseif (tonumber(s.morale) or 0.5) < 0.3 then out[#out + 1] = pickT(RT.T.low)
+    else out[#out + 1] = pickT(RT.T.good) end
+    out[#out + 1] = pickT(RT.T.close)
+    return out
+end
+
 function RT.tick()
     local ai, RD = ALifeChatAI, ALifeRadio
-    if ai == nil or not ai.alive() or RD == nil or type(RD.walkie) ~= "function" then return end
+    if RD == nil or type(RD.walkie) ~= "function" then return end
+    local aiOn = type(ai) == "table" and type(ai.alive) == "function" and ai.alive() == true
     if roll(100) >= RT.CHANCE then return end
     local player = ALifeSide.campPlayer()
     if player == nil then return end
@@ -62,6 +89,12 @@ function RT.tick()
         for i = math.max(1, #g - 1), #g do if g[i] then parts[#parts + 1] = g[i] end end
         heard = table.concat(parts, " | ")
     end)
+    if not aiOn then -- pre-1.0 radio R1: no AI, they still talk (template from the same real state)
+        local out = RT.template(s, n, needs)
+        local ra = ProjectALifeJimmy and ProjectALifeJimmy.Residents and ProjectALifeJimmy.Residents.radio
+        if #out > 0 and ra ~= nil and type(ra.reply) == "function" then pcall(ra.reply, player, out) end
+        return
+    end
     local fields = { "mode=radio", "group=" .. ai.clean(factionTitle(s.factionId), 60), "squad=" .. ai.clean(s.name, 60),
         "members=" .. n, "task=" .. ai.clean(type(s.task) == "table" and s.task.label or "holding position", 80),
         "needs=" .. string.format("food %d, water %d, ammo %d, meds %d", tonumber(needs.food) or 50, tonumber(needs.water) or 50,

@@ -167,7 +167,9 @@ function C.add(ev)
     d.seq = d.seq + 1
     local bias = (ev.bias == "warm" or ev.bias == "bitter") and ev.bias or "plain"
     local e = { id = d.seq, k = k, who = who, uid = ev.uid and clip(ev.uid, 40) or nil, what = what, by = ev.by and clip(ev.by, 40) or nil,
-        byName = ev.byName and clip(ev.byName, 40) or nil, bias = bias, big = big or nil, h = h, season = C.season(), lead = C.leader() }
+        byName = ev.byName and clip(ev.byName, 40) or nil, bias = bias, big = big or nil, h = h, season = C.season(), lead = C.leader(),
+        grp = ev.grp and clip(ev.grp, 40) or nil, grp2 = ev.grp2 and clip(ev.grp2, 40) or nil, gk = ev.gk and clip(ev.gk, 12) or nil, -- fancy UI U5: word of another group (timeline strands)
+        gx = tonumber(ev.gx) and math.floor(tonumber(ev.gx)) or nil, gy = tonumber(ev.gy) and math.floor(tonumber(ev.gy)) or nil } -- U2: where it happened (map pins)
     d.list[#d.list + 1] = e
     C.trim(d)
     transmit()
@@ -239,7 +241,8 @@ function C.view(maxN)
     local out = {}
     for i = math.max(1, #l - (maxN or 200) + 1), #l do
         local e = l[i]
-        out[#out + 1] = { id = e.id, k = e.k, who = e.who, what = e.what, byName = e.byName, bias = e.bias, h = e.h, season = e.season, lead = e.lead, ai = e.ai, big = e.big }
+        out[#out + 1] = { id = e.id, k = e.k, who = e.who, what = e.what, byName = e.byName, bias = e.bias, h = e.h, season = e.season, lead = e.lead, ai = e.ai, big = e.big,
+            grp = e.grp, grp2 = e.grp2, gk = e.gk, gx = e.gx, gy = e.gy }
     end
     return out
 end

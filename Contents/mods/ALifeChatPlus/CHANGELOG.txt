@@ -2,6 +2,51 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 27 2026: FANCY UI (docs/PLAN-UI-FANCY.md). Coded + harness-tested (SP + MP round trips), not played.
+  * NEW client/ALifeNPCOverhaul/ALifeFx.lua: shared kit (settings rows at load, easing, world -> screen, icons,
+    sounds, one click-through screen layer for everything drawn over the world, portraits).
+  * Letters slide in from the right, the stack slides when one goes, an icon per kind of news (danger, death, hurt,
+    trade, radio, bond, food, camp, AI; guessed from the words when the caller doesn't say), a soft sound for danger /
+    deaths / hurt (news sound optional), a glow when the same letter comes again. Settings toastSlide, toastIcons,
+    toastSound, toastSoundNews, toastSlideMs.
+  * Fight strip (ALifeFxFight + shared ALifeFightStrip): one line at the top while your people fight. The dead:
+    holding them off / pressed hard / losing ground / breaking away: Tom. People fights at your place or with you:
+    stand-off / trading shots / X is falling back / X is pushing hard. Settings fightStrip, fightStripFade.
+  * Off-screen arrows (ALifeFxArrows): an arrow on the screen edge to each of your people off screen (blue fine, gold
+    fighting, orange hurt, red bitten / downed; dimmed on another floor; hover = name + what they're doing). Camp
+    people too while the alarm is up. Settings edgeArrows, edgeArrowMax.
+  * Camp markings (ALifeFxCamp): one switch for camp markings + work zones (key in Options > Mods), on by itself in
+    the Camp / Build / Work tabs, point at a marked tile to read what it is. Settings campMarksAuto, campMarksLabels.
+  * Head icons (ALifeFxGlyphs): a small icon over your people (with you + camp) for what matters most: bitten,
+    breaking away, fighting, hurt, starving, parched, angry with you, asleep, on watch, working. Settings headGlyphs,
+    headGlyphRange.
+  * Faces (portraits): a head-and-shoulders picture on popups and letter previews about one person (live body, else
+    the remembered look). Settings portraits, portraitZoom, portraitY.
+  * Trade cue (ALifeFxTrade): Jeem's trade window gets a small balance tipping toward who gets the better deal and
+    one line from them ("You're robbing me." ... "That's fair."). Wrap only, Jeem's files untouched. Setting tradeCue.
+  * How they get on (ALifeFxWeb): Camp tab button. The whole camp as a web: partners, family, friends, enemies;
+    friends pull together, enemies push apart. Point = only their ties + "Close to X. Can't stand Y.", click = their
+    page. Settings campWebMinTie, campWebMaxLines.
+  * Chronicle timeline (ALifeFxTimeline): Chronicle tab > Timeline. Chapters as bands, your camp's strand, other
+    groups you heard of as strands (splits fork, coming back joins, new leaders are knots). Setting chronStrands.
+  * Map layers (ALifeFxMap): a Layers button on the world map: roads (by how safe), runs on the road, camps you know,
+    where the news you heard happened, your people. Only what you know. Settings mapRoads, mapRuns, mapCamps,
+    mapNews, mapPeople, mapMaxLines.
+  * RTS orders (ALifeFxRTS + shared ALifeRTS): middle-drag to box-select your people, middle-click a person to add /
+    drop them, middle-click a spot for an order menu that fits it (go, hold, watch, attack, clear the building, stack
+    / breach the door, take cover, regroup). Companions get A-Life's own point orders, camp people hold the spot for a
+    while (go / hold / watch only). Leader gate checked, spot within reach. Esc clears. Right-click stays vanilla.
+    Settings rtsOn, rtsOutline, rtsMaxSel, rtsMaxTiles, rtsResidentMin.
+  * Fix: the zedOdds setting (and ZedOdds' others) read false as the default (the "and ... or nil" pattern), so
+    turning "companions weigh up the dead" off did nothing.
+  * Shared data: party rows carry where each person is + fighting / breaking away (M.partyPlace); camp rows the
+    alarm; chronicle hearsay keeps which groups it was about and where (grp, grp2, gk, gx, gy); BR.fightFor /
+    BR.fightBand, ALifeZedOdds.fightFor / band.
+  * Dropped: typewriter talk text (A-Life's talk caption already types out, 62 chars a second).
+  * Unverified on 42.21: outline highlight on A-Life's bodies (floor tint fallback), middle mouse free in vanilla,
+    screenToIsoX at other zooms, the Layers button spot on the world map, the trade cue's corner in Jeem's deal box,
+    vanilla moodle icon paths (own icons as fallback), bust framing values.
+
 - Nov 27 2026: close-enough orders. Same 5000 messy lines, with the field/camp commands counted too: orders understood
   26% -> 45%, wrong actions 7.6% -> 1.9%, chat taken as an order 9/75 -> 8/75. Not played yet.
   * NEW shared/ALifeNPCOverhaul/ALifeOrderText.lua: every typed order is read as typed, then again cleaned up:

@@ -136,16 +136,29 @@ function M.hideStrangers(text)
     end)
     return ok and out or text
 end
-function M.momToast(text, r, g, b)
+-- pre-1.0 (fancy UI U10): optional 5th arg kind (danger / death / hurt / trade / radio / bond / food / camp / ai / news);
+-- missing = guessed from the words and colour (ALifeFx.kindOf). New letters slide in and make a soft sound.
+function M.momToast(text, r, g, b, kind)
     if text == nil or text == "" then return false end
     if not M.momToastsOn() then return false end
     text = M.hideStrangers(tostring(text))
     local t = { text = tostring(text), r = r or 0.95, g = g or 0.85, b = b or 0.65, at = nowMs(), small = false }
     if (r or 0) > 1 or (g or 0) > 1 or (b or 0) > 1 then t.r, t.g, t.b = (r or 242) / 255, (g or 217) / 255, (b or 166) / 255 end
     t.bad = M.momLetterIsBad(t)
+    local FX = ALifeFx
+    if type(kind) == "string" and kind ~= "" then t.kind = kind
+    elseif type(FX) == "table" and type(FX.kindOf) == "function" then t.kind = FX.kindOf(t.text, t.r, t.g, t.b)
+    else t.kind = t.bad and "danger" or "news" end
+    t.born = t.at
+    if type(FX) == "table" and type(FX.uidIn) == "function" then local okU, u = pcall(FX.uidIn, t.text); if okU then t.uid = u end end -- U8: a face on hover
     -- the same letter again while the first is still up: bring it back to the top instead of stacking a copy
+    local again = false
     for i, o in ipairs(M.momToasts) do
-        if o.text == t.text then table.remove(M.momToasts, i); t.n = (o.n or 1) + 1; break end
+        if o.text == t.text then table.remove(M.momToasts, i); t.n = (o.n or 1) + 1; t.born = o.born or t.at; t.ry = o.ry; t.pulse = t.at; again = true; break end
+    end
+    if not again and type(FX) == "table" and type(FX.on) == "function" and FX.on("toastSound") then
+        local loud = t.kind == "danger" or t.kind == "death" or t.kind == "hurt"
+        if loud or FX.get("toastSoundNews") == true then pcall(FX.sound, FX.kindSound(t.kind)) end
     end
     table.insert(M.momToasts, 1, t)
     while #M.momToasts > M.momLetterMax do table.remove(M.momToasts) end
@@ -233,7 +246,18 @@ if type(ISPanelJoypad) == "table" and type(ISButton) == "table" and type(ISRichT
         ISPanelJoypad.createChildren(self)
         local pad, btnH = 16, math.max(28, FONT_S + 10)
         local top = pad + FONT_M + 10
-        self.body = ISRichTextPanel:new(pad - 2, top, self.width - pad * 2 + 4, 40)
+        -- pre-1.0 (fancy UI U8): a face on the left when the popup is about one person (card.uid, else the one name in it)
+        local pw, ph = 0, 0
+        local FX = ALifeFx
+        if type(FX) == "table" and type(FX.on) == "function" and FX.on("portraits") then
+            local uid = self.card.uid or FX.uidIn(tostring(self.card.title or "") .. " " .. tostring(self.card.text or ""))
+            if uid then
+                local m = FX.makePortrait(self, pad, top, 96, 124)
+                if m and FX.bindPortrait(m, uid) then self.portrait = m; pw, ph = 96 + 12, 124
+                elseif m then FX.dropPortrait(m); pcall(function() self:removeChild(m) end) end
+            end
+        end
+        self.body = ISRichTextPanel:new(pad - 2 + pw, top, self.width - pad * 2 + 4 - pw, 40)
         self.body:initialise()
         self.body.background = false
         self.body.autosetheight = true
@@ -241,7 +265,7 @@ if type(ISPanelJoypad) == "table" and type(ISButton) == "table" and type(ISRichT
         self.body.text = self.card.text or ""
         self:addChild(self.body)
         self.body:paginate()
-        local y = top + self.body:getHeight() + 12
+        local y = top + math.max(self.body:getHeight(), ph) + 12
         self.buttons = {}
         for i, c in ipairs(self.card.choices) do
             local b = ISButton:new(pad, y, self.width - pad * 2, btnH, tostring(c.label), self, ALifeMomentCard.onChoice)
@@ -295,8 +319,38 @@ if type(ISPanelJoypad) == "table" and type(ISButton) == "table" and type(ISRichT
         while #s > 4 and getTextManager():MeasureStringX(UIFont.Small, s .. "...") > width do s = string.sub(s, 1, #s - 2) end
         return s .. "..."
     end
+    -- pre-1.0 (fancy UI U10): slide in, smooth stack moves, kind icon, a short glow when the same letter comes again
+    local function fx() return type(ALifeFx) == "table" and type(ALifeFx.on) == "function" and ALifeFx or nil end
+    local function slideX(t, w, now)
+        local FX = fx()
+        if FX == nil or not FX.on("toastSlide") then return 0 end
+        local p = (now - (t.born or 0)) / math.max(1, FX.num("toastSlideMs", 220))
+        if p >= 1 or p < 0 then return 0 end
+        return math.floor((1 - FX.easeOut(p)) * (w + 24))
+    end
+    local function smoothY(t, y, dt)
+        local FX = fx()
+        if FX == nil or not FX.on("toastSlide") then t.ry = y; return y end
+        t.ry = FX.approach(t.ry, y, dt, 70)
+        return math.floor(t.ry + 0.5)
+    end
+    local function iconOf(t)
+        local FX = fx()
+        if FX == nil or not FX.on("toastIcons") then return nil end
+        return FX.kindIcon(t.kind)
+    end
+    local function glow(self, t, x, y, w, h, now)
+        if t.pulse == nil then return end
+        local a = 1 - (now - t.pulse) / 500
+        if a <= 0 then t.pulse = nil; return end
+        self:drawRectBorder(x, y, w, h, a, t.r, t.g, t.b)
+    end
     function ALifeToastStack:prerender()
         local w, sc = self.width, scale()
+        local now = nowMs()
+        local dt = now - (self.lastFrameMs or now)
+        self.lastFrameMs = now
+        local isz = FONT_S + 2
         local smallW = math.floor(190 * sc)
         local rowH = FONT_S + 8
         local maxY = getCore():getScreenHeight() - self:getY() - 60
@@ -330,25 +384,37 @@ if type(ISPanelJoypad) == "table" and type(ISButton) == "table" and type(ISRichT
                     y = y + rowH + 4
                     break
                 end
-                self:drawRect(w - smallW, y, smallW, rowH, 0.82, 0.07, 0.065, 0.06)
-                self:drawRect(w - smallW, y, 4, rowH, 1, t.r, t.g, t.b)
-                self:drawText(short(text, smallW - 16), w - smallW + 10, y + 4, t.r, t.g, t.b, 1, UIFont.Small)
-                self.rows[#self.rows + 1] = { y1 = y, y2 = y + rowH, x1 = w - smallW, i = i }
-                if over and my >= y and my <= y + rowH and mx >= w - smallW then peek = { t = t, text = text, y = y } end
+                local dy, dx = smoothY(t, y, dt), slideX(t, smallW, now)
+                local x0 = w - smallW + dx
+                local ic = iconOf(t)
+                local tx = x0 + 10
+                self:drawRect(x0, dy, smallW, rowH, 0.82, 0.07, 0.065, 0.06)
+                self:drawRect(x0, dy, 4, rowH, 1, t.r, t.g, t.b)
+                if ic then self:drawTextureScaledAspect(ic, x0 + 8, dy + (rowH - isz + 4) / 2, isz - 4, isz - 4, 0.9, 1, 1, 1); tx = x0 + 8 + isz end
+                self:drawText(short(text, smallW - (tx - x0) - 6), tx, dy + 4, t.r, t.g, t.b, 1, UIFont.Small)
+                glow(self, t, x0, dy, smallW, rowH, now)
+                self.rows[#self.rows + 1] = { y1 = dy, y2 = dy + rowH, x1 = w - smallW, i = i }
+                if over and my >= dy and my <= dy + rowH and mx >= w - smallW then peek = { t = t, text = text, y = dy } end
                 y = y + rowH + 4
             else
-                local lines = wrap(text, w - 24)
-                local h = #lines * (FONT_S + 2) + 12
+                local ic = iconOf(t)
+                local tx = ic and (12 + isz + 4) or 12
+                local lines = wrap(text, w - tx - 12)
+                local h = math.max(#lines * (FONT_S + 2) + 12, ic and (isz + 12) or 0)
                 if y + h > maxY and i > 1 then t.small = true; y = y else
-                    self:drawRect(0, y, w, h, 0.86, 0.07, 0.065, 0.06)
-                    self:drawRect(0, y, 4, h, 1, t.r, t.g, t.b)
-                    for k, l in ipairs(lines) do self:drawText(l, 12, y + 6 + (k - 1) * (FONT_S + 2), t.r, t.g, t.b, 1, UIFont.Small) end
-                    self.rows[#self.rows + 1] = { y1 = y, y2 = y + h, x1 = 0, i = i }
+                    local dy, dx = smoothY(t, y, dt), slideX(t, w, now)
+                    self:drawRect(dx, dy, w, h, 0.86, 0.07, 0.065, 0.06)
+                    self:drawRect(dx, dy, 4, h, 1, t.r, t.g, t.b)
+                    if ic then self:drawTextureScaledAspect(ic, dx + 12, dy + 6, isz, isz, 0.95, 1, 1, 1) end
+                    for k, l in ipairs(lines) do self:drawText(l, dx + tx, dy + 6 + (k - 1) * (FONT_S + 2), t.r, t.g, t.b, 1, UIFont.Small) end
+                    glow(self, t, dx, dy, w, h, now)
+                    self.rows[#self.rows + 1] = { y1 = dy, y2 = dy + h, x1 = 0, i = i }
                     y = y + h + 6
                 end
             end
         end
         -- hover a tab: the whole letter, to the left of the stack
+        local face = false
         if peek then
             local pw = math.floor(300 * sc)
             local lines = wrap(peek.text, pw - 24)
@@ -357,7 +423,23 @@ if type(ISPanelJoypad) == "table" and type(ISButton) == "table" and type(ISRichT
             self:drawRect(px, peek.y, pw, h, 0.94, 0.07, 0.065, 0.06)
             self:drawRectBorder(px, peek.y, pw, h, 0.8, peek.t.r, peek.t.g, peek.t.b)
             for k, l in ipairs(lines) do self:drawText(l, px + 12, peek.y + 6 + (k - 1) * (FONT_S + 2), peek.t.r, peek.t.g, peek.t.b, 1, UIFont.Small) end
+            -- pre-1.0 (fancy UI U8): their face beside it
+            local FX = fx()
+            if FX and peek.t.uid and FX.on("portraits") then
+                if self.face == nil then self.face = FX.makePortrait(self, 0, 0, 80, 104) end
+                local m = self.face
+                if m then
+                    if m.uid ~= peek.t.uid then FX.bindPortrait(m, peek.t.uid) end
+                    if m.shown then
+                        local fx0 = px - 88
+                        self:drawRect(fx0 - 4, peek.y, 88, 112, 0.94, 0.07, 0.065, 0.06)
+                        pcall(function() m:setX(fx0); m:setY(peek.y + 4); m:setVisible(true) end)
+                        face = true
+                    end
+                end
+            end
         end
+        if not face and self.face and self.face.shown then pcall(function() self.face:setVisible(false) end) end
         -- only as tall as the letters, so it never swallows clicks meant for the world
         if math.abs(self.height - math.max(1, y)) > 0.5 then self:setHeight(math.max(1, y)) end
     end
@@ -402,6 +484,7 @@ if type(ISPanelJoypad) == "table" and type(ISButton) == "table" and type(ISRichT
         local ui = M.momUI.open
         M.momUI.open = nil
         if ui then
+            if ui.portrait and type(ALifeFx) == "table" then pcall(ALifeFx.dropPortrait, ui.portrait) end
             ui:setVisible(false)
             ui:removeFromUIManager()
             local jp = JoypadState and JoypadState.players and JoypadState.players[1]

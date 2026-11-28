@@ -695,6 +695,8 @@ function M.partyRows(player)
             out[#out + 1] = { uid = uid, name = nameOf(r), atBase = true, where = "At base", here = shellFor(uid) ~= nil, hp = 100, hurt = "",
                 mood = "", opinion = opinion(r, player) or 0, weapon = "", stance = "", order = "", activity = type(act) == "string" and act or nil,
                 ask = M.baseAskState(uid, player) }
+            if M.partyPlace then pcall(M.partyPlace, out[#out], shellFor(uid), r) end -- pre-1.0 fancy UI U6
+            if M.alOn then local ok, on = pcall(M.alOn); out[#out].alarm = ok and on == true or nil end
         end
     end
     return out

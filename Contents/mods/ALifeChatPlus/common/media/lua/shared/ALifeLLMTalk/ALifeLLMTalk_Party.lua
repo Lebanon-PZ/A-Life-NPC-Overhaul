@@ -574,6 +574,23 @@ if type(Events) == "table" and type(Events.ProjectALife_NpcDied) == "table" and 
     end)
 end
 -- data for the window and the LLM
+-- pre-1.0 fancy UI U6 (edge arrows): where a row's person is (body, else A-Life's record) and whether the dead are
+-- on them right now (ALifeZedOdds' last read). Flat numbers / booleans, so they cross to an MP client in the view.
+function M.partyPlace(row, sh, r)
+    if type(row) ~= "table" then return end
+    local x, y, z = nil, nil, nil
+    if sh then pcall(function() x, y, z = sh:getX(), sh:getY(), sh:getZ() end) end
+    if x == nil and type(r) == "table" then x, y, z = tonumber(r.x), tonumber(r.y), tonumber(r.z) end
+    if x ~= nil and y ~= nil then row.x, row.y, row.z = math.floor(x * 10) / 10, math.floor(y * 10) / 10, math.floor(tonumber(z) or 0) end
+    local Z = ALifeZedOdds
+    if type(Z) == "table" and type(Z.lastRead) == "table" then
+        local lr = Z.lastRead[tostring(row.uid)]
+        local t = type(getTimestampMs) == "function" and getTimestampMs() or 0
+        local st = type(Z.state) == "table" and Z.state[tostring(row.uid)] or nil
+        row.breaking = (st ~= nil and st.out == true) or nil -- U7: breaking away from the dead (head icon)
+        row.fight = (lr ~= nil and lr.threat > 0 and t - lr.at < 3000) or row.breaking
+    end
+end
 function M.partyData(player)
     local out = {}
     for _, uid in ipairs(M.partyMembers(player)) do
@@ -596,6 +613,7 @@ function M.partyData(player)
             activity = M.activityLine and select(2, pcall(M.activityLine, uid)) or nil, weapon = weapon or "unarmed",
             stance = b.stance or "defensive", here = sh ~= nil, order = M.lastOrder and M.lastOrder[uid] and M.lastOrder[uid].kind or "follow" }
         if M.partyExtras then pcall(M.partyExtras, out[#out], sh, player) end -- 0.8.12: hunger, thirst, order, gear (PartyUI)
+        M.partyPlace(out[#out], sh, r) -- pre-1.0 fancy UI U6: where they are + in a fight (edge arrows)
     end
     return out
 end

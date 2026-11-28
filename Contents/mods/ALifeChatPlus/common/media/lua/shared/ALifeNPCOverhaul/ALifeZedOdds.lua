@@ -18,6 +18,8 @@ local TAG = "[ALifeZedOdds]"
 Z.state = Z.state or {}   -- uid -> { out = true, since, back = { order, x, y, z }, calmAt }
 Z.said = Z.said or {}
 Z.metrics = Z.metrics or { reads = 0, out = 0, back = 0, held = 0 }
+Z.lastRead = Z.lastRead or {} -- uid -> { threat, cap, at } (fancy UI U12: the fight strip)
+Z.fight = Z.fight or {}       -- player key -> { worst, out = { uid ... }, at }
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 local function PA() return type(ProjectALife) == "table" and ProjectALife or {} end
 local function now() return type(getTimestampMs) == "function" and getTimestampMs() or 0 end
@@ -44,7 +46,8 @@ do
 end
 function Z.set(k)
     local M = ALifeLLMTalk
-    local v = type(M) == "table" and type(M.settings) == "table" and M.settings[k] or nil
+    local v = nil
+    if type(M) == "table" and type(M.settings) == "table" then v = M.settings[k] end -- pre-1.0: was "and ... or nil" (read false as the default)
     if v == nil then v = Z.DEFAULTS[k] end
     return v
 end
@@ -149,6 +152,7 @@ function Z.readOne(player, uid, C)
         end
     end
     local cap = Z.capacity(gear, hp, friends, Z.num("zedNerve"))
+    Z.lastRead[uid] = { threat = threat, cap = cap, at = now() }
     st = st or {}
     local call = Z.decide(st, threat, cap, now(), Z.num("zedCalmMs"))
     if call == "out" and cx ~= nil then
@@ -184,11 +188,46 @@ function Z.tick()
     for _, player in ipairs(ALifeSide.online()) do
         local okK, key = pcall(C.playerKey, player)
         local okR, list = pcall(C.roster, okK and key or nil)
+        local worst, outs, t = 0, {}, now()
         for _, uid in ipairs(okR and type(list) == "table" and list or {}) do
             local ok, e = pcall(Z.readOne, player, uid, C)
             if not ok and not Z.warned then Z.warned = true; print(TAG .. " read failed (once): " .. tostring(e)) end
+            local r = Z.lastRead[uid]
+            if r and t - r.at < 2500 and r.threat > 0 then worst = math.max(worst, r.threat / math.max(0.1, r.cap)) end
+            if Z.state[uid] and Z.state[uid].out then outs[#outs + 1] = uid end
+        end
+        if okK and key ~= nil then
+            local k = tostring(key)
+            if worst > 0 or #outs > 0 then Z.fight[k] = { worst = worst, out = outs, at = t }
+            elseif Z.fight[k] and t - Z.fight[k].at > 30000 then Z.fight[k] = nil end
         end
     end
+end
+-- pure (fancy UI U12): the party against the dead in one word. ratio = worst threat / what they can take
+function Z.band(ratio, outCount)
+    if (tonumber(outCount) or 0) > 0 then return "breaking" end
+    ratio = tonumber(ratio) or 0
+    if ratio <= 0 then return nil end
+    if ratio < 0.5 then return "holding" end
+    if ratio < 0.85 then return "pressed" end
+    return "losing"
+end
+-- the fight strip's row for one player: { band, out = "Tom, Rae", age = ms since the last threat } or nil
+function Z.fightFor(player)
+    local C = PA().Companions
+    if not fn(C, "playerKey") then return nil end
+    local okK, key = pcall(C.playerKey, player)
+    if not okK or key == nil then return nil end
+    local f = Z.fight[tostring(key)]
+    if f == nil then return nil end
+    local names = {}
+    local M = ALifeLLMTalk
+    for _, uid in ipairs(f.out or {}) do
+        local n = nil
+        if type(M) == "table" and fn(M, "qolName") then local ok, v = pcall(M.qolName, uid); if ok then n = v end end
+        names[#names + 1] = tostring(n or "someone")
+    end
+    return { band = Z.band(f.worst, #(f.out or {})), out = table.concat(names, ", "), age = now() - f.at }
 end
 
 if type(Events) == "table" and Events.OnTick then

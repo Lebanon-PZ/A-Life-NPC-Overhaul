@@ -70,7 +70,15 @@ function BR.worldAdd(ev)
     if BR.flag("worldHearsay") and e.x and e.y and type(ALifeChronicle) == "table" and fn(ALifeChronicle, "add") then
         local near = ALifeSide.nearest(e.x, e.y, BR.num("knowRadioTiles")) ~= nil
         if near then
-            local ok, res = pcall(ALifeChronicle.add, { k = "other", what = "Word came: " .. ev.text })
+            -- fancy UI U5: which groups it was about, so the Chronicle's timeline can draw their strands (only what you heard)
+            local g1, g2 = nil, nil
+            if fn(M, "nbOf") then
+                local b1 = ids[1] and M.nbOf(ids[1]) or nil
+                local b2 = ids[2] and M.nbOf(ids[2]) or nil
+                g1 = type(b1) == "table" and b1.name and tostring(b1.name) or nil
+                g2 = type(b2) == "table" and b2.name and tostring(b2.name) or nil
+            end
+            local ok, res = pcall(ALifeChronicle.add, { k = "other", what = "Word came: " .. ev.text, grp = g1, grp2 = g2, gk = e.k, gx = e.x, gy = e.y })
             if ok and res then WS.hearsay = WS.hearsay + 1 end
         end
     end

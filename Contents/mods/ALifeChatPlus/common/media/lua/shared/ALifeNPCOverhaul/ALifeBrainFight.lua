@@ -450,6 +450,41 @@ function BR.fightTick()
     end
 end
 
+-- fancy UI U12 (the fight strip): how a people fight YOU are in is going, in one word. Pure.
+-- ourLost / theirLost = fraction of each side down; phase = the fight's phase
+function BR.fightBand(phase, ourLost, theirLost)
+    if phase == "standoff" then return "standoff" end
+    local d = (tonumber(theirLost) or 0) - (tonumber(ourLost) or 0)
+    if d >= 0.2 then return "winning" end
+    if d <= -0.2 then return "losing" end
+    return "even"
+end
+-- the strip's row for one player: { band, who = their group's name } for a fight at your place or with you, near you
+function BR.fightFor(player, tiles)
+    if player == nil then return nil end
+    tiles = tonumber(tiles) or 80
+    local px, py = nil, nil
+    pcall(function() px, py = player:getX(), player:getY() end)
+    if px == nil then return nil end
+    for _, run in ipairs(BR.fights()) do
+        local f = run.fight
+        if (f.defYou or f.withYou) and (px - (tonumber(f.x) or 0)) ^ 2 + (py - (tonumber(f.y) or 0)) ^ 2 < tiles * tiles then
+            local ours, theirs = f.def, f.att
+            if f.withYou then ours, theirs = f.att, f.def end
+            local lo = lostOf(ours)
+            local lt = lostOf(theirs)
+            local b = BR.home(run.from)
+            local who = nil
+            if f.withYou then
+                local o = BR.base(run.target)
+                who = o and o.name or nil
+            else who = b and b.name or nil end
+            return { band = BR.fightBand(f.phase, lo / math.max(1, #(ours or {})), lt / math.max(1, #(theirs or {}))), who = who and tostring(who) or "" }
+        end
+    end
+    return nil
+end
+
 ----------------------------------------------------------------------------------------------------------------
 -- the hook: a war party's arrival (wraps BR.warArrive; NPC and camp runs alike)
 ----------------------------------------------------------------------------------------------------------------

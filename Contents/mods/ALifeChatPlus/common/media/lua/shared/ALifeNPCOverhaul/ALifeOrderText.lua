@@ -193,6 +193,27 @@ function T.squeeze(w)
     return table.concat(out)
 end
 
+-- doubled letters by hand: Kahlua's back-references ("(%a)%1") always throw "invalid capture index" (its
+-- StringLib.checkCapture assert is inverted on 42.21), so no %1 inside a pattern anywhere.
+local function isLetter(ch) return string.find(ch, "^%a$") ~= nil end
+function T.hasDouble(w)
+    for i = 2, #w do
+        local ch = string.sub(w, i, i)
+        if ch == string.sub(w, i - 1, i - 1) and isLetter(ch) then return true end
+    end
+    return false
+end
+-- every run of the same letter -> one ("stopp" -> "stop"), like gsub("(%a)%1", "%1") would in real Lua
+function T.undouble(w)
+    local out, i, n = {}, 1, #w
+    while i <= n do
+        local ch = string.sub(w, i, i)
+        out[#out + 1] = ch
+        if isLetter(ch) and string.sub(w, i + 1, i + 1) == ch then i = i + 2 else i = i + 1 end
+    end
+    return table.concat(out)
+end
+
 -- the clean copy (keeps . , ! ? ; : so negation and nouns still find their sentence)
 function T.clean(text)
     if type(text) ~= "string" or text == "" or not setting("orderCloseEnough") then return text end
@@ -206,8 +227,8 @@ function T.clean(text)
         if sl ~= nil then return sl end
         if typos and string.find(word, "^%u%l") == nil then -- "Mike" is a name; MIKE (caps) and mike are checked
             local f = T.fixWord(low)
-            if f == low and string.find(low, "(%a)%1") and not T.vocab()[low] and not T.COMMON[low] and not T.known()[low] then
-                local once = string.gsub(low, "(%a)%1", "%1")
+            if f == low and T.hasDouble(low) and not T.vocab()[low] and not T.COMMON[low] and not T.known()[low] then
+                local once = T.undouble(low)
                 if T.vocab()[once] then f = once end             -- stopp -> stop, chhop -> chop (exact words only)
             end
             return f

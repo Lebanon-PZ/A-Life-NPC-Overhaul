@@ -504,7 +504,7 @@ function M.doingNow(uid, l, player)
     if shell == nil and pa and fn(pa.Talk, "shellFor") then pcall(function() shell = pa.Talk.shellFor(uid) end) end
     -- lying hurt (A-Life's injury system): the pose people asked about
     local downed = false
-    pcall(function() local md = shell:getModData(); downed = md.ProjectALifeInjured == "down" or md.ProjectALifeInjured == "dragged" end)
+    if shell ~= nil then pcall(function() local md = shell:getModData(); downed = md.ProjectALifeInjured == "down" or md.ProjectALifeInjured == "dragged" end)  end
     if downed then return "lying here hurt - I can't get up" end
     -- the camp job you gave them (Camp > Roles / jobs)
     if type(M.cpJobs) == "table" and type(M.cpJobs[uid]) == "table" then

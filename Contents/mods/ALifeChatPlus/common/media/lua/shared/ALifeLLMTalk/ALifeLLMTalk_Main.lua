@@ -1590,7 +1590,7 @@ function M.buildRequest(player, listener, text, intent, stance, now)
             npc.role, npc.temper, npc.register, npc.sex = who.label, who.temperament, who.register, who.sex
         end
     end
-    pcall(function() npc.sex = shell:isFemale() and "f" or "m" end) -- the body the player sees wins
+    if shell ~= nil then pcall(function() npc.sex = shell:isFemale() and "f" or "m" end) end -- the body the player sees wins (no body: dead or far, record sex stands)
     if fn(roles, "factsFor") then
         local ok, facts = pcall(roles.factsFor, record)
         if ok and type(facts) == "table" then npc.title, npc.rank = facts.name, facts.rank end
@@ -1636,13 +1636,13 @@ function M.buildRequest(player, listener, text, intent, stance, now)
         world.fog = cm:getFogIntensity()
         world.tempC = math.floor(cm:getTemperature() + 0.5)
     end)
-    pcall(function()
+    if shell ~= nil then pcall(function()
         local sq = shell:getCurrentSquare()
         world.indoors = sq ~= nil and not sq:isOutside()
         local room = sq and sq:getRoom()
         if room ~= nil then world.room = room:getName() end
-    end)
-    pcall(function()
+    end) end
+    if sx ~= nil and sy ~= nil then pcall(function() -- no body (dead / far): nothing to count around
         local list = getCell():getZombieList()
         local count = 0
         for i = 0, list:size() - 1 do
@@ -1653,7 +1653,7 @@ function M.buildRequest(player, listener, text, intent, stance, now)
             end
         end
         world.zombies = count
-    end)
+    end) end
     if fn(talk, "observations") then
         local ok, facts = pcall(talk.observations, record, shell, player, now)
         if ok and type(facts) == "table" then

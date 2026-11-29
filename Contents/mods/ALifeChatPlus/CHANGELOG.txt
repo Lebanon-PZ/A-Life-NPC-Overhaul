@@ -2,6 +2,23 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 28 2026 (late): FIXES. Harness-tested (old code fails, new passes), not played.
+  * Right-click world menu never opened: the Fancy UI screen layer (ALifeFx) inherited ISUIElement:onRightMouseUp,
+    which returns nil, and Java UIElement.onRightMouseUp counts nil as consumed (setConsumeMouseEvents(false) does
+    not apply there), so OnObjectRightMouseButtonUp never fired. Layer now returns false from every mouse handler.
+  * Typed orders threw "invalid capture index" on every line (ALifeOrderText.clean): Kahlua's back-reference
+    check is inverted, so "(%a)%1" always throws. Doubled-letter check/fix now plain loops (T.hasDouble,
+    T.undouble), same results as real Lua. No other %1-in-pattern in the mod.
+  * Ledge guard (people still falling off roofs, riverside fire station report): it only looked the way the body
+    FACED, and only while the game said "moving". Now it also looks the way the body really moved since the last
+    look (and further when fast), and counts a body that changed position as moving. Plus a fall detector: when
+    an A-Life person loses height over a square with no floor, the console says "[ALifeLedgeGuard] FELL <uid> ..."
+    with what they were doing (moving / climbing / path / injured / activity / A-Life activity / ordered). Needed
+    to find the cause if it still happens. Not played.
+  * 4 errors on every boot (Discord, andrer): a funeral entry in the Chronicle asks the AI to write it, but the
+    one buried has no body, so buildRequest (isFemale, getCurrentSquare, zombie count) and doingNow (getModData)
+    indexed a nil shell. All four now skip when there is no body. Harmless before (inside pcall) but logged.
+
 - Nov 28 2026 (night): HD NPC VOICES (docs/PLAN-VOICE-HD.md). Coded + harness-tested + engine run for real on a
   5070 Ti, not played, not tested on a 3060/4060 yet.
   * Optional second voice quality: AI tab > NPC voices > Quality > HD. Chatterbox (Resemble AI, MIT, standard model)

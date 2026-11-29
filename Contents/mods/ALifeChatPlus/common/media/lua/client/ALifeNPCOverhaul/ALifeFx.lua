@@ -194,8 +194,15 @@ function K.layer()
             self.lastMs = now
             K.runPainters(self, now, dt)
         end
+        -- every button handler must return false explicitly: Java (UIElement.onRightMouseUp) treats a nil return as
+        -- "consumed" no matter what setConsumeMouseEvents says, and the inherited ISUIElement:onRightMouseUp returns
+        -- nil, so a full-screen layer ate every right-click release and the world context menu never opened
+        -- (vanilla opens it from OnObjectRightMouseButtonUp, which only fires when right-up is not consumed).
         function ALifeFxLayer:onMouseDown() return false end
+        function ALifeFxLayer:onMouseUp() return false end
         function ALifeFxLayer:onRightMouseDown() return false end
+        function ALifeFxLayer:onRightMouseUp() return false end
+        function ALifeFxLayer:onMouseWheel() return false end
     end
     local w, h = 1920, 1080
     pcall(function() w, h = getCore():getScreenWidth(), getCore():getScreenHeight() end)

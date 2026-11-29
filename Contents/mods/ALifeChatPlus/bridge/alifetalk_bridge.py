@@ -37,6 +37,12 @@ REPLY = "alifetalk_reply.txt"
 STATUS = "alifetalk_status.txt"
 DEFAULT_MODEL = "llama3.1:8b"
 
+# HD voices (PLAN-VOICE-HD H4): the line is read out by an expressive voice -> let the text carry how it's said.
+# Set in main() only when NPC voices run on the HD engine; empty otherwise (no prompt change for anyone else).
+SPOKEN_HINT = ""
+SPOKEN_HINT_HD = (" Write it the way it's said out loud: \"!\" when loud or upset, \"...\" when trailing off, a sentence "
+                  "can break off. No stage directions.")
+
 TONES = ["NONE", "GREETING", "FAREWELL", "THANKS", "SORRY", "COMPLIMENT", "I_AM_FRIENDLY", "OFFER_HELP",
          "INSULT", "THREATEN", "GO_AWAY"]
 
@@ -1548,7 +1554,7 @@ def _build_system_core(req):
     if soft_tone:
         lines.append(f"Their line came across as {soft_tone}. Let that color your reply.")
     lines.append(
-        "Reply as yourself, out loud: " + reply_length(req) + ", plain 1993 American speech. No narration, "
+        "Reply as yourself, out loud: " + reply_length(req) + ", plain 1993 American speech." + SPOKEN_HINT + " No narration, "
         "no asterisks, never mention AI or games. Stay consistent with what was just said; if you were talking "
         "about something, you may mention it. Don't invent game facts (items, stock, who is where); small personal "
         "color is fine if it stays consistent. "
@@ -3312,6 +3318,9 @@ def run(args):
     voice = None
     push_path0 = os.path.join(d, PUSH)
     if getattr(args, "voice", "none") not in ("none", None, ""):
+        if getattr(args, "tts_engine", "piper") == "hd" and args.voice in ("out", "both"):
+            global SPOKEN_HINT
+            SPOKEN_HINT = SPOKEN_HINT_HD
         try:
             from alifetalk_voice import Voice
             voice = Voice(args, log, lambda kind, uid, fields: push(push_path0, kind, uid, fields))
@@ -3473,9 +3482,16 @@ def run(args):
             if voice is not None and result is not None and result.get("say") and not out.get("aborted"):
                 kind = "written" if mode in WRITTEN_MODES else ("react" if mode in REACT_MODES else mode)
                 if kind in speak_modes:
-                    vz = req.get("voice") or {}
+                    vz = dict(req.get("voice") or {})
+                    # HD voices (PLAN-VOICE-HD H4): how the line feels -> mild emotion (the bridge picks it, not the game)
+                    vz["tone"], vz["gesture"] = result.get("tone"), result.get("gesture")
+                    ps, npc_d = req.get("psyche") or {}, req.get("npc") or {}
+                    vz["mood"] = " ".join(str(x) for x in ((ps.get("mood") if isinstance(ps, dict) else ""), npc_d.get("mood") if isinstance(npc_d, dict) else "",
+                                                           "afraid" if isinstance(npc_d, dict) and npc_d.get("scared") else "",
+                                                           "hurt" if isinstance(npc_d, dict) and npc_d.get("hurt") else "") if x)
+                    vz["loss"] = bool((req.get("loss") or {}).get("n")) if isinstance(req.get("loss"), dict) else False
                     voice.speak(req.get("uid") or npc, vz.get("sex") or (req.get("npc") or {}).get("sex"), vz.get("age"),
-                                result["say"], radio=(mode == "radio"))
+                                result["say"], radio=(mode == "radio"), kind=kind, vz=vz)  # pre-1.0: vz = the NPC's locked voice
             if memory is not None and result is not None and not out.get("aborted"):
                 try:
                     memory.record(req, result)  # after the reply file is written: no added latency
@@ -3742,7 +3758,25 @@ def main(argv=None):
     p.add_argument("--whisper-model", dest="whisper_model", default="small.en")
     p.add_argument("--whisper-device", dest="whisper_device", default="cpu", choices=("cpu", "cuda", "auto"))
     p.add_argument("--ptt-key", dest="ptt_key", default="", help="optional global push-to-talk hotkey, e.g. caps lock or f9")
-    p.add_argument("--voices-dir", dest="voices_dir", default="", help="folder with Piper .onnx voices (default: ./voices)")
+    p.add_argument("--voices-dir", dest="voices_dir", default="", help="(old, unused) folder with single-speaker Piper voices")
+    p.add_argument("--voice-dir", dest="voice_dir", default="", help="NPC voices folder (default: LOCALAPPDATA/ALifeNPCOverhaul/voice)")
+    p.add_argument("--tts-model", dest="tts_model", default="", help="Piper multi-speaker model (default: libritts_r in --voice-dir)")
+    p.add_argument("--tts-threads", dest="tts_threads", type=int, default=1, help="CPU threads for NPC voices (1 = lightest)")
+    p.add_argument("--voice-volume", dest="voice_volume", type=int, default=80, help="NPC voice volume 0-100")
+    p.add_argument("--chatter-gap", dest="chatter_gap", type=float, default=20.0, help="seconds between background lines")
+    p.add_argument("--stale-sec", dest="stale_sec", type=float, default=6.0, help="background lines older than this are dropped")
+    # HD voices (Chatterbox, NVIDIA): docs/PLAN-VOICE-HD.md
+    p.add_argument("--tts-engine", dest="tts_engine", choices=("piper", "hd"), default="piper",
+                   help="NPC voice engine: piper (light, CPU) or hd (Chatterbox, NVIDIA GPU; Piper still covers chatter)")
+    p.add_argument("--hd-dir", dest="hd_dir", default="", help="HD voices folder (default: LOCALAPPDATA/ALifeNPCOverhaul/voice_hd)")
+    p.add_argument("--hd-stream", dest="hd_stream", default="1", help="1 = HD voice starts while the line is still being made")
+    p.add_argument("--hd-chatter", dest="hd_chatter", default="0", help="1 = background chatter in HD too (more GPU)")
+    p.add_argument("--hd-emotion", dest="hd_emotion", default="",
+                   help="mood=exaggeration/cfg list, e.g. calm=0.5/0.5,angry=0.75/0.45 (kept mild: 0.25-1.0 / 0.3-0.7)")
+    p.add_argument("--hd-temp", dest="hd_temp", type=float, default=0.8, help="HD voice sampling temperature (0.5-1.0)")
+    p.add_argument("--hd-watermark", dest="hd_watermark", default="1", help="1 = keep Chatterbox's inaudible Perth watermark")
+    p.add_argument("--hd-max-cache", dest="hd_max_cache", type=int, default=640, help="HD: longest line in tokens (prompt + speech)")
+    p.add_argument("--hd-voices-kept", dest="hd_voices_kept", type=int, default=16, help="HD: voices kept ready in memory")
     p.add_argument("--speak-modes", dest="speak_modes", default="reply,radio,gift,react,ambient,chime,banter,death,speak",
                    help="which kinds of NPC lines get a voice")
     p.add_argument("--no-cloud", dest="no_cloud", action="store_true", help="0.5.1: ignore alifeai_cloud.txt (use Ollama)")

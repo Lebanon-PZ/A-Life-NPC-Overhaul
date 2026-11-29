@@ -6,28 +6,17 @@ Speech in  (push-to-talk): faster-whisper + sounddevice.
     Trigger 2: --ptt-key NAME -> a global hotkey through the optional 'keyboard' package (works while alt-tabbed).
     While held we record the microphone (16 kHz mono), on release we transcribe and push the text to the game
     (push file kind "voice"), which says it through A-Life's own chat path.
-Speech out (NPC voices): Piper (piper-tts). One stable voice per NPC from its sex and age, with a small per-NPC
+Speech out (NPC voices): alifetalk_tts.py (Piper libritts_r, voice locked per NPC by the game). Old notes:
     speed/pitch-feel variation (length_scale). Played by the bridge (winsound on Windows, else sounddevice).
     The game cannot load generated audio at runtime, so volume does not follow distance.
 pip install faster-whisper sounddevice numpy piper-tts keyboard      (each is optional; missing ones are reported)
 """
 import hashlib
 import os
-import queue
-import tempfile
 import threading
 import time
-import wave
 
-VOICES = {  # Piper voice names (download with: python -m piper.download_voices NAME --download-dir <voices dir>)
-    ("f", "young"): ["en_US-amy-medium", "en_US-kristin-medium"],
-    ("f", "adult"): ["en_US-lessac-medium", "en_US-hfc_female-medium"],
-    ("f", "old"): ["en_US-kathleen-low", "en_US-ljspeech-medium"],
-    ("m", "young"): ["en_US-joe-medium", "en_US-bryce-medium"],
-    ("m", "adult"): ["en_US-ryan-medium", "en_US-hfc_male-medium", "en_US-mike-medium"],
-    ("m", "old"): ["en_US-john-medium", "en_US-norman-medium"],
-}
-ALL_VOICES = sorted(set(v for vs in VOICES.values() for v in vs))
+# pre-1.0: the old 13-voice table is gone; NPC voices = alifetalk_tts.py (one 904-speaker model).
 
 
 def _h(s):
@@ -53,9 +42,7 @@ class Voice:
         self.sd = None
         self.np = None
         self.kb = None
-        self.piper_cls = None
-        self.loaded = {}
-        self.say_q = queue.Queue(maxsize=6)
+        self.speaker = None
         self.rec = None
         self.frames = []
         self.stop = False
@@ -65,8 +52,6 @@ class Voice:
         self.tts_ok = self._init_tts() if args.voice in ("out", "both") else False
         if self.stt_ok:
             threading.Thread(target=self._ptt_loop, daemon=True).start()
-        if self.tts_ok:
-            threading.Thread(target=self._say_loop, daemon=True).start()
 
     # ------------------------------------------------------------------ speech in
     def _init_stt(self):
@@ -175,87 +160,23 @@ class Voice:
         self.log(f"voice: \"{text}\" ({(time.time() - t0) * 1000:.0f} ms)")
         self.push("voice", "", [str(int(time.time() * 1000)), text])
 
-    # ------------------------------------------------------------------ speech out
+    # ------------------------------------------------------------------ speech out (pre-1.0: alifetalk_tts.Speaker)
     def _init_tts(self):
         try:
-            from piper import PiperVoice
+            if getattr(self.a, "tts_engine", "piper") == "hd":  # Chatterbox (NVIDIA); Piper inside covers until warm
+                from alifetalk_tts_hd import SpeakerHD as Speaker
+            else:
+                from alifetalk_tts import Speaker
+            self.speaker = Speaker(self.a, self.log, self.push)
         except Exception as e:
-            self.log(f"voice: NPC voices off ({e}). pip install piper-tts")
+            self.log(f"voice: NPC voices off ({e}). Turn NPC voices on in the AI tab.")
             return False
-        self.piper_cls = PiperVoice
-        have = [v for v in ALL_VOICES if os.path.exists(os.path.join(self.voices_dir, v + ".onnx"))]
-        if not have:
-            self.log(f"voice: NPC voices off - no Piper voices in {self.voices_dir} (see SETUP_050.md)")
-            return False
-        self.have = set(have)
-        self.log(f"voice: NPC voices ready ({len(have)} Piper voices in {self.voices_dir})")
-        return True
+        return self.speaker.ok
 
-    def voice_for(self, uid, sex, age):
-        sex = sex if sex in ("f", "m") else ("f" if _h(uid) % 2 else "m")
-        band = age_band(age)
-        pool = [v for v in VOICES[(sex, band)] if v in self.have] or \
-               [v for k, vs in VOICES.items() if k[0] == sex for v in vs if v in self.have] or sorted(self.have)
-        name = pool[_h(uid) % len(pool)]
-        scale = 0.92 + (_h(str(uid) + "#len") % 17) / 100.0  # 0.92..1.08: each NPC talks at their own pace
-        if band == "old":
-            scale += 0.06
-        return name, scale
-
-    def speak(self, uid, sex, age, text, radio=False):
-        if not self.tts_ok or not text or text.strip() in ("", "..."):
+    def speak(self, uid, sex, age, text, radio=False, kind="reply", vz=None):
+        if not self.tts_ok:
             return
-        try:
-            self.say_q.put_nowait((uid, sex, age, text, radio))
-        except queue.Full:
-            pass
-
-    def _load(self, name):
-        if name not in self.loaded:
-            self.loaded[name] = self.piper_cls.load(os.path.join(self.voices_dir, name + ".onnx"))
-        return self.loaded[name]
-
-    def _synth(self, voice, text, path, scale):
-        with wave.open(path, "wb") as wf:
-            try:
-                from piper import SynthesisConfig
-                voice.synthesize_wav(text, wf, syn_config=SynthesisConfig(length_scale=scale))
-            except ImportError:
-                voice.synthesize(text, wf, length_scale=scale)  # older piper-tts
-            except TypeError:
-                voice.synthesize_wav(text, wf)
-
-    def _play(self, path):
-        try:
-            import winsound
-            winsound.PlaySound(path, winsound.SND_FILENAME)
-            return
-        except ImportError:
-            pass
-        try:
-            import numpy as np
-            import sounddevice as sd
-            with wave.open(path, "rb") as wf:
-                data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
-                sd.play(data, wf.getframerate())
-                sd.wait()
-        except Exception as e:
-            self.log(f"voice: playback failed: {e}")
-
-    def _say_loop(self):
-        tmpdir = tempfile.mkdtemp(prefix="alifetalk_tts_")
-        n = 0
-        while not self.stop:
-            try:
-                uid, sex, age, text, radio = self.say_q.get(timeout=0.5)
-            except queue.Empty:
-                continue
-            try:
-                name, scale = self.voice_for(uid, sex, age)
-                clean = text.replace("*kssht*", ", ").replace("*", "")
-                n += 1
-                path = os.path.join(tmpdir, f"line{n % 4}.wav")
-                self._synth(self._load(name), clean, path, scale)
-                self._play(path)
-            except Exception as e:
-                self.log(f"voice: TTS failed: {e}")
+        vz = dict(vz) if isinstance(vz, dict) else {}
+        vz.setdefault("sex", sex)
+        vz.setdefault("age", age)
+        self.speaker.speak(uid, text, kind=kind, vz=vz, radio=radio)

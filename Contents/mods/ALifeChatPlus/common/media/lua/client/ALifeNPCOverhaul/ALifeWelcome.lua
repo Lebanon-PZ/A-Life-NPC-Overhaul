@@ -14,7 +14,7 @@ if type(M) ~= "table" then return end
 ALifeWelcome = ALifeWelcome or {}
 local W = ALifeWelcome
 W.VERSION = ALifeSide.MOD_VERSION
-W.IDS = { "welcome", "hoverkey", "noai" }
+W.IDS = { "welcome", "hoverkey", "noai", "voiceIntro" }
 W.metrics = W.metrics or { shown = 0 }
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 local function tr(key, english) if type(ALifeTr) == "function" then return ALifeTr("IGUI_ALCP_" .. key, english) end return english end
@@ -67,6 +67,61 @@ function W.firstLook(p)
     if W.hoverKeyMissing() then b = W.tip("hoverkey", p) end
     return a, b
 end
+-- pre-1.0: NPC VOICES, once per PC: a centred popup (pauses in single player, like Moments cards) that says what's
+-- new and what to do. Text depends on this PC: helper running -> where the switch is; no helper -> run Setup.cmd once.
+-- Off with the other first tips (firstTips). Remembered in alifeai_ui.txt ("tip.voiceIntro").
+W.VOICE_TEXT = {
+    title = "New: NPC voices",
+    body = "People can now speak their lines out loud. Each person gets a voice that fits them (age, sex, personality), "
+        .. "picked once and kept for good. The speech bubble stays up as long as they talk, and further away is quieter. <LINE> <LINE> "
+        .. "It's optional and off until you turn it on. It runs on your own PC: about 200 MB of memory, a little CPU only while "
+        .. "someone talks, no graphics card. One download of about 150 MB. It needs the AI on.",
+    helper = "To turn it on: A-Life window > AI tab > NPC voices > Turn on. The helper downloads it while you play.",
+    nohelper = "To turn it on: first set up the AI helper once (A-Life window > AI tab > Open the AI folder > Setup.cmd), "
+        .. "then AI tab > NPC voices > Turn on.",
+}
+function W.helperUp()
+    local up = false
+    pcall(function()
+        local r = getFileReader("alifeai_status.txt", false)
+        if r == nil then return end
+        local line = r:readLine()
+        while line ~= nil do
+            local t = tonumber(string.match(tostring(line), "^t=(%d+)"))
+            if t and type(getTimestampMs) == "function" and math.abs(getTimestampMs() - t) < 20000 then up = true end
+            line = r:readLine()
+        end
+        r:close()
+    end)
+    return up
+end
+function W.voicePopup()
+    if not tipsOn() or seen("voiceIntro") then return false end
+    if ISModalRichText == nil or getCore == nil then return false end
+    local up = W.helperUp()
+    local text = " <SIZE:medium> " .. tr("VoiceIntroTitle", W.VOICE_TEXT.title) .. " <LINE> <SIZE:small> "
+        .. tr("VoiceIntroBody", W.VOICE_TEXT.body) .. " <LINE> <LINE> "
+        .. (up and tr("VoiceIntroHelper", W.VOICE_TEXT.helper) or tr("VoiceIntroNoHelper", W.VOICE_TEXT.nohelper))
+    local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+    local w, h = math.min(580, sw - 40), math.min(330, sh - 40)
+    local sp = type(ALifeSide) == "table" and fn(ALifeSide, "sp") and ALifeSide.sp()
+    local paused = false
+    if sp and fn(M, "momPause") then pcall(M.momPause); paused = true end
+    local ok = pcall(function()
+        local modal = ISModalRichText:new(math.max(0, (sw - w) / 2), math.max(0, (sh - h) / 2), w, h, text, false, nil, function()
+            if paused and fn(M, "momResume") then pcall(M.momResume) end
+        end, 0)
+        modal:initialise(); modal:addToUIManager()
+    end)
+    if not ok then
+        if paused and fn(M, "momResume") then pcall(M.momResume) end
+        return false
+    end
+    mark("voiceIntro")
+    W.metrics.shown = W.metrics.shown + 1
+    return true
+end
+
 -- the first line typed with the AI off (Main's input log: "AI talk off" / "AI bridge offline")
 W.NOAI = { ["AI talk off"] = true, ["AI bridge offline"] = true }
 function W.onInput(path, why)
@@ -96,8 +151,9 @@ if type(Events) == "table" and Events.OnGameStart then
             if ticks < 3 then return end -- letters and the hub are up by now
             done = true
             pcall(W.firstLook)
+            pcall(W.voicePopup) -- pre-1.0: NPC voices, once
         end
         Events.EveryOneMinute.Add(look)
     end)
 end
-print("[ALifeWelcome] ready " .. W.VERSION .. ": first-steps letter, hover key + AI-off tips (once each)")
+print("[ALifeWelcome] ready " .. W.VERSION .. ": first-steps letter, hover key + AI-off tips, NPC voices popup (once each)")

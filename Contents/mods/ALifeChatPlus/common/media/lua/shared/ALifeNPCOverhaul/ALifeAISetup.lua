@@ -24,7 +24,8 @@ A.FILES = { status = "alifeai_status.txt", models = "alifeai_models.txt", job = 
 -- the fixed action list (the helper has the same list and ignores anything else)
 A.ACTIONS = { pull = "model", delete = "model", pick = "none", warm = "none", test = "none", restart = "none",
     doctor = "none", get_ollama = "none", autostart = "onoff", power = "onoff",
-    voice_install = "none", voice_remove = "none", voice_sample = "none" } -- pre-1.0: NPC voices (docs/PLAN-VOICE.md)
+    voice_install = "none", voice_remove = "none", voice_sample = "none", -- pre-1.0: NPC voices (docs/PLAN-VOICE.md)
+    voice_install_hd = "none", voice_remove_hd = "none", voice_sample_hd = "none" } -- HD voices (docs/PLAN-VOICE-HD.md)
 -- settings (kept with the mod's settings; these are the defaults)
 A.DEFAULTS = {
     aiSetupTab = true,      -- the AI tab in the A-Life window
@@ -53,6 +54,12 @@ A.ADV = {
     { key = "voice_threads", default = 1, choices = { 1, 2, 4 }, voice = true },
     { key = "voice_gap", default = 20, choices = { 0, 10, 20, 40, 60, 120 }, voice = true },
     { key = "bridge_priority", default = "below", words = { "below", "normal" }, voice = true },
+    -- HD voices (Chatterbox, NVIDIA 6 GB+): quality standard (Piper) / hd; stream = start talking while the line is
+    -- still being made; chatter = background talk in HD too; emotion = how strongly moods color the voice (all mild)
+    { key = "voice_quality", default = "standard", words = { "standard", "hd" }, voice = true },
+    { key = "hd_stream", default = "on", words = { "on", "off" }, voice = true },
+    { key = "hd_chatter", default = "off", words = { "off", "on" }, voice = true },
+    { key = "hd_emotion", default = "mild", words = { "flat", "mild", "strong" }, voice = true },
 }
 -- known-good models (same list as model.txt). gb = download size, vram = GB of video memory, speed 1 (slow) - 3 (fast)
 A.KNOWN = {
@@ -245,6 +252,7 @@ function A.state(player)
         s.modelName, s.helperVer, s.fallback = st.model_name, st.helper, st.fallback
         s.autostart = st.autostart
         s.npcVoice = st.npc_voice -- pre-1.0: off / off_installed / missing / waiting / on
+        s.hdVoice = st.hd_voice   -- HD voices, same words
         s.power = st.power == "off" and "off" or "on" -- the AI switch (alifeai_off.flag): off = nothing is started
         s.bridgeErr = st.bridge_error and string.sub(st.bridge_error, 1, 160) or nil
         s.talkErr = st.talk_error and string.sub(st.talk_error, 1, 160) or nil
@@ -439,6 +447,12 @@ function A.voiceSet(player, key, value)
     A.ask(player)
     return true, nil
 end
+-- HD voices installed? (helper status says so)
+function A.hdInstalled(s)
+    s = s or A.last
+    local v = type(s) == "table" and s.hdVoice or nil
+    return v == "on" or v == "waiting" or v == "off_installed"
+end
 -- installed already? (helper status says so)
 function A.voiceInstalled(s)
     s = s or A.last
@@ -459,4 +473,4 @@ function A.act(player, args)
     if ok then A.ask(player) end
     return ok, why
 end
-log("ready v" .. A.VERSION .. ": AI tab logic, helper command channel (13 fixed actions), each player's own PC in MP, NPC voices")
+log("ready v" .. A.VERSION .. ": AI tab logic, helper command channel (16 fixed actions), each player's own PC in MP, NPC voices")

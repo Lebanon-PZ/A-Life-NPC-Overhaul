@@ -163,7 +163,10 @@ class Voice:
     # ------------------------------------------------------------------ speech out (pre-1.0: alifetalk_tts.Speaker)
     def _init_tts(self):
         try:
-            from alifetalk_tts import Speaker
+            if getattr(self.a, "tts_engine", "piper") == "hd":  # Chatterbox (NVIDIA); Piper inside covers until warm
+                from alifetalk_tts_hd import SpeakerHD as Speaker
+            else:
+                from alifetalk_tts import Speaker
             self.speaker = Speaker(self.a, self.log, self.push)
         except Exception as e:
             self.log(f"voice: NPC voices off ({e}). Turn NPC voices on in the AI tab.")

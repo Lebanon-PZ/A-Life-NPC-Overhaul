@@ -20,6 +20,8 @@ V.DEFAULTS = {
     voiceBubbleLingerMs = 1200, -- the bubble stays this long after the voice stops
     voiceBubbleMinMs = 2200,    -- never shorter than this (time to read it)
     voicePushPollMs = 400,      -- how often the voice news is read while NPC voices are on
+    voiceBubbleWaitHd = true,   -- HD voices: a reply bubble shows when the voice starts (not before it)
+    voiceBubbleWaitHdMaxMs = 1500, -- ...but never waits longer than this (voice slow, far away or off)
 }
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 local function nowMs() local ok, v = pcall(getTimestampMs); return ok and type(v) == "number" and v or 0 end
@@ -73,6 +75,30 @@ function V.fitAll(uid)
     end
     return n
 end
+-- HD voices (PLAN-VOICE-HD H6): a reply bubble waits for its voice. A-Life draws nothing while now < startMs
+-- (Layout.fade returns 0), so the bubble is built as usual and its start moved to when the voice starts.
+V.held = V.held or {} -- uid -> entry waiting for its voice
+function V.hold(e, now)
+    if type(e) ~= "table" or tonumber(e.startMs) == nil or tonumber(e.endMs) == nil then return false end
+    if V.setting("voiceBubbleWaitHd") == false or not V.hdOn then return false end
+    if e.kind ~= "directed" then return false end -- only lines aimed at the player get the HD voice right away
+    local wait = tonumber(V.setting("voiceBubbleWaitHdMaxMs")) or 1500
+    e.startMs, e.endMs = e.startMs + wait, e.endMs + wait
+    e.heldAt = now
+    V.held[tostring(e.uid)] = e
+    return true
+end
+function V.release(uid, start)
+    local e = V.held[uid]
+    if e == nil then return false end
+    V.held[uid] = nil
+    local wait = tonumber(V.setting("voiceBubbleWaitHdMaxMs")) or 1500
+    if nowMs() - (e.heldAt or 0) > wait + 2000 then return false end -- that bubble already showed on its own
+    local d = tonumber(start) - e.startMs
+    if math.abs(d) > 20000 then return false end
+    e.startMs, e.endMs = e.startMs + d, e.endMs + d
+    return true
+end
 -- a bubble made AFTER the voice news came in (slow reply poll): fit it as it's built
 function V.wrapBuild()
     local B = type(ProjectALife) == "table" and ProjectALife.SpeechBubbles or nil
@@ -82,7 +108,8 @@ function V.wrapBuild()
         local e = orig(...)
         if type(e) == "table" and V.setting("voiceBubbleFit") ~= false then
             local s = V.spoke[tostring(e.uid)]
-            if s and nowMs() - s.at < 8000 then pcall(V.fit, e, s) end
+            if s and nowMs() - s.at < 8000 then pcall(V.fit, e, s)
+            else pcall(V.hold, e, nowMs()) end -- no voice yet: HD waits for it
         end
         return e
     end
@@ -97,6 +124,7 @@ function V.onPush(uid, rest)
     if math.abs(nowMs() - st) > 30000 then return false end -- an old line from an earlier session
     V.spoke[uid] = { start = st, ms = ms, at = nowMs() }
     V.metrics.pushes = V.metrics.pushes + 1
+    V.release(uid, st) -- a held bubble shows now, with its voice
     if V.setting("voiceBubbleFit") ~= false then V.fitAll(uid) end
     return true
 end
@@ -125,8 +153,10 @@ function V.voiceOn(now)
         local r = getFileReader("alifeai_status.txt", false)
         if r == nil then return end
         local line = r:readLine()
+        V.hdOn = false
         while line ~= nil do
             if tostring(line) == "npc_voice=on" then V.on = true end
+            if tostring(line) == "hd_voice=on" then V.hdOn = true end
             line = r:readLine()
         end
         r:close()

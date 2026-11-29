@@ -198,7 +198,8 @@ function Stop-All {
 # Answer: Zomboid\Lua\alifeai_setup_status.txt (id, action, arg, state = running | done | failed, progress, msg, t).
 $script:job = $null
 $script:utf8NoBom = New-Object System.Text.UTF8Encoding($false)  # the game reads these: no BOM
-$script:Actions = @("pull", "delete", "pick", "warm", "test", "restart", "doctor", "get_ollama", "autostart", "power", "voice_install", "voice_remove", "voice_sample")
+$script:Actions = @("pull", "delete", "pick", "warm", "test", "restart", "doctor", "get_ollama", "autostart", "power", "voice_install", "voice_remove", "voice_sample",
+  "voice_install_hd", "voice_remove_hd", "voice_sample_hd")
 # ===== pre-1.0: NPC VOICES (docs/PLAN-VOICE.md) =====
 # Installed by the voice_install job into %LOCALAPPDATA%\ALifeNPCOverhaul\voice (private Python + Piper + one model).
 # On when the AI tab says npc_voice=on AND it's installed; then the chat bridge runs on that private Python with --voice out.
@@ -215,6 +216,24 @@ function VoiceArgs {
   $t = SetupSetting "voice_threads"; if ($t -match '^[1-8]$') { $a += @("--tts-threads", $t) }
   $v = SetupSetting "voice_volume"; if ($v -match '^\d{1,3}$') { $a += @("--voice-volume", $v) }
   $g = SetupSetting "voice_gap"; if ($g -match '^\d{1,3}$') { $a += @("--chatter-gap", $g) }
+  return ,$a
+}
+# HD voices (docs/PLAN-VOICE-HD.md): Chatterbox on the graphics card, own folder voice_hd (job voice_install_hd).
+# AI tab voice_quality=hd + installed -> the chat bridge runs on the HD Python with --tts-engine hd; Piper (if installed)
+# still covers background chatter inside it. HD missing or broken -> standard voices, nothing else changes.
+$script:hdDir = Join-Path $env:LOCALAPPDATA "ALifeNPCOverhaul\voice_hd"
+function HdPy { Join-Path $script:hdDir "venv\Scripts\python.exe" }
+function HdReady { return (Test-Path -LiteralPath (HdPy)) -and (Test-Path -LiteralPath (Join-Path $script:hdDir "ready.txt")) }
+function HdWanted { return (SetupSetting "voice_quality") -eq "hd" }
+function HdOn { return (VoiceWanted) -and (HdWanted) -and (HdReady) }
+function HdArgs {
+  $a = @("--tts-engine", "hd", "--hd-dir", ("`"" + $script:hdDir + "`""))
+  $x = SetupSetting "hd_stream"; if ($x -eq "off") { $a += @("--hd-stream", "0") }
+  $x = SetupSetting "hd_chatter"; if ($x -eq "on") { $a += @("--hd-chatter", "1") }
+  # emotion strength words -> the mood table (kept mild: Joe, Nov 28)
+  $x = SetupSetting "hd_emotion"
+  if ($x -eq "flat") { $a += @("--hd-emotion", "calm=0.5/0.5,worried=0.5/0.5,angry=0.55/0.5,scared=0.55/0.5,grief=0.5/0.5,happy=0.5/0.5") }
+  elseif ($x -eq "strong") { $a += @("--hd-emotion", "calm=0.55/0.5,worried=0.7/0.45,angry=0.85/0.4,scared=0.8/0.4,grief=0.7/0.45,happy=0.7/0.45") }
   return ,$a
 }
 # the same shortcut Setup.cmd makes (Windows Startup folder)
@@ -308,7 +327,7 @@ function Check-Cmd {
   } else { $arg = "" }
   if ((AiOff) -and @("pull", "warm", "test", "get_ollama", "restart", "pick") -contains $act) { JobStatus $id $act "failed" 0 "the AI is turned off: turn it back on first" $arg; return }
   $jobBusy = $script:job -ne $null -and -not $script:job.HasExited
-  if ($jobBusy -and @("pull", "delete", "warm", "test", "get_ollama", "voice_install", "voice_remove", "voice_sample") -contains $act) { JobStatus $id $act "failed" 0 "busy: another job is still running" $arg; return }
+  if ($jobBusy -and @("pull", "delete", "warm", "test", "get_ollama", "voice_install", "voice_remove", "voice_sample", "voice_install_hd", "voice_remove_hd", "voice_sample_hd") -contains $act) { JobStatus $id $act "failed" 0 "busy: another job is still running" $arg; return }
   HLog ("command " + $act + " " + $arg + " (id " + $id + ")")
   $fb = Join-Path $script:lua "alifeai_model_fallback.txt"
   switch ($act) {
@@ -352,6 +371,15 @@ function Check-Cmd {
         if (Test-Path -LiteralPath $script:voiceDir) { Remove-Item -LiteralPath $script:voiceDir -Recurse -Force -ErrorAction Stop }
         JobStatus $id $act "done" 100 "voice files removed"
       } catch { JobStatus $id $act "failed" 0 ("could not remove the voice files: " + $_.Exception.Message) }
+    }
+    "voice_remove_hd" {
+      # only our own HD folder; the chat bridge may have it open (HD on), so stop it first (it restarts without HD)
+      try {
+        if ($script:talk -and -not $script:talk.HasExited) { try { Stop-Process -Id $script:talk.Id -Force } catch {}; Start-Sleep 2 }
+        $script:talk = $null
+        if (Test-Path -LiteralPath $script:hdDir) { Remove-Item -LiteralPath $script:hdDir -Recurse -Force -ErrorAction Stop }
+        JobStatus $id $act "done" 100 "HD voice files removed (about 9 GB freed)"
+      } catch { JobStatus $id $act "failed" 0 ("could not remove the HD voice files: " + $_.Exception.Message) }
     }
     "doctor" {
       $p = Write-Doctor
@@ -462,8 +490,9 @@ while ($true) {
   $talkModel = if ($fbk) { $fbk["to"] } else { $model }
   if ($fbk) { $st.fallback = $fbk["to"]; $st.fallback_from = $model; $st.fallback_at = $fbk["at"] }
   # pre-1.0: NPC voices on/off or its options changed -> the chat bridge restarts with them
-  $voiceOn = (VoiceWanted) -and (VoiceReady)
-  $voiceSig = if ($voiceOn) { "on " + ((VoiceArgs) -join " ") } else { "off" }
+  $hdOn = HdOn
+  $voiceOn = (VoiceWanted) -and ((VoiceReady) -or $hdOn)
+  $voiceSig = if ($voiceOn) { "on " + ((VoiceArgs) -join " ") + $(if ($hdOn) { " " + ((HdArgs) -join " ") } else { "" }) } else { "off" }
   if ($talk -ne $null -and -not $talk.HasExited -and $script:talkVoiceSig -and $script:talkVoiceSig -ne $voiceSig) {
     HLog ("chat bridge restarts: NPC voices " + $voiceSig)
     try { Stop-Process -Id $talk.Id -Force } catch {}
@@ -508,6 +537,12 @@ while ($true) {
           $exe = VoicePy
           $args2 = @($args2 | Where-Object { $py.Count -le 1 -or $py[1..($py.Count - 1)] -notcontains $_ }) + (VoiceArgs)
           $env:ALIFETALK_VOICE = "out"
+          if ($hdOn) {
+            # HD: the HD Python (PyTorch + Chatterbox + Piper), model cache in voice_hd\hf, never online at play time
+            $exe = HdPy
+            $args2 += (HdArgs)
+            $env:HF_HOME = Join-Path $script:hdDir "hf"; $env:HF_HUB_OFFLINE = "1"; $env:HF_HUB_DISABLE_TELEMETRY = "1"
+          }
         }
         $script:talkVoiceSig = $voiceSig
         try {
@@ -531,7 +566,9 @@ while ($true) {
     else { $st.voice = "failed"; $st.voice_error = LastLine $voiceLog }
   } else { $st.voice = "ok" }
   # pre-1.0: NPC voices state for the AI tab: off (not wanted) / missing (wanted, not installed) / on / waiting (no chat bridge)
-  $st.npc_voice = if (-not (VoiceWanted)) { if (VoiceReady) { "off_installed" } else { "off" } } elseif (-not (VoiceReady)) { "missing" } elseif ($st.talk -eq "ok" -or $st.talk -eq "starting") { "on" } else { "waiting" }
+  $st.npc_voice = if (-not (VoiceWanted)) { if ((VoiceReady) -or (HdReady)) { "off_installed" } else { "off" } } elseif (-not ((VoiceReady) -or $hdOn)) { "missing" } elseif ($st.talk -eq "ok" -or $st.talk -eq "starting") { "on" } else { "waiting" }
+  # HD voices for the AI tab: off (standard picked) / off_installed / missing (HD picked, not installed) / on / waiting
+  $st.hd_voice = if (-not (HdWanted)) { if (HdReady) { "off_installed" } else { "off" } } elseif (-not (HdReady)) { "missing" } elseif ((VoiceWanted) -and ($st.talk -eq "ok" -or $st.talk -eq "starting")) { "on" } else { "waiting" }
   $st.helper = $HelperVer; $st.model_name = $model
   $st.autostart = if (Test-Path -LiteralPath (AutostartLink)) { "on" } else { "off" }
   Status $st

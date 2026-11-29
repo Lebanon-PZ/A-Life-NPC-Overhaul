@@ -4,6 +4,9 @@
 #   warm <model>   load the model only
 #   get_ollama     install Ollama with winget (Windows asks once: Yes). No winget: open the download page.
 #   voice_install  pre-1.0: NPC voices: private Python + Piper + the voice model (LOCALAPPDATA), progress, resume, sha256
+#   voice_install_hd  HD voices (Chatterbox, NVIDIA only): GPU check, private Python + PyTorch CUDA + Chatterbox +
+#                  the model (~9 GB) in LOCALAPPDATA\ALifeNPCOverhaul\voice_hd, then a real test line (sample.wav)
+#   voice_sample_hd   plays that sample.wav (no GPU work while you play)
 # Writes Zomboid\Lua\alifeai_setup_status.txt (no BOM: the game reads it). Only these actions; the model name is
 # checked again here and only ever goes into a JSON body for Ollama.
 param([string]$Action, [string]$Arg = "", [string]$Id = "0", [string]$LuaDir = "")
@@ -35,8 +38,8 @@ function PostJson([string]$path, $obj, [int]$timeoutMs) {
   return $req.GetResponse()
 }
 
-if (@("pull", "test", "warm", "get_ollama", "voice_install", "voice_sample") -notcontains $Action) { Say "failed" 0 "unknown action"; exit 1 }
-if (@("get_ollama", "voice_install", "voice_sample") -notcontains $Action -and -not (ValidModel $Arg)) { Say "failed" 0 "bad model name"; exit 1 }
+if (@("pull", "test", "warm", "get_ollama", "voice_install", "voice_sample", "voice_install_hd", "voice_sample_hd") -notcontains $Action) { Say "failed" 0 "unknown action"; exit 1 }
+if (@("get_ollama", "voice_install", "voice_sample", "voice_install_hd", "voice_sample_hd") -notcontains $Action -and -not (ValidModel $Arg)) { Say "failed" 0 "bad model name"; exit 1 }
 
 # ===== pre-1.0: NPC VOICES (docs/PLAN-VOICE.md) ===============================================================
 # A private Python (venv) + piper-tts + ONE voice model (libritts_r, 904 speakers, CC BY 4.0) in
@@ -132,6 +135,149 @@ if ($Action -eq "voice_install") {
     [IO.File]::WriteAllText((Join-Path $VoiceDir "ready.txt"), ("piper=" + $PiperPin + "`nmodel=libritts_r`nt=" + (NowMs) + "`n"), $utf8)
     Say "done" 100 "NPC voices installed"
   } catch { Say "failed" 0 ("voice install failed: " + $_.Exception.Message); exit 1 }
+  exit 0
+}
+
+# ===== HD VOICES (docs/PLAN-VOICE-HD.md H7) =====================================================================
+# Chatterbox (Resemble AI, MIT) on the graphics card. NVIDIA only (no AMD/Intel path on Windows), 6 GB+ video memory,
+# RTX 20 or newer. Own folder, own Python; nothing shared with the Piper voices or your own Python.
+$HdDir = Join-Path $env:LOCALAPPDATA "ALifeNPCOverhaul\voice_hd"
+$TorchPin = @("torch==2.11.0", "torchaudio==2.11.0")       # tested Nov 28 (cu128: RTX 20 to RTX 50)
+$TorchIndex = "https://download.pytorch.org/whl/cu128"
+# chatterbox-tts pins torch 2.6 on Python < 3.14 (no RTX 50 support): installed WITHOUT its pins, deps by hand
+# (English only: no gradio / pykakasi / pkuseg - those are for its web demo and other languages).
+$HdNoDeps = @("chatterbox-tts==0.1.7", "s3tokenizer==0.3.0")
+$HdDeps = @("librosa==0.11.0", "transformers==5.2.0", "diffusers==0.29.0", "resemble-perth>=1.0.0", "conformer==0.3.2",
+  "safetensors==0.5.3", "pyloudnorm", "omegaconf", "onnx", "tqdm", "einops", "huggingface_hub", "scipy", "soundfile", "sounddevice")
+function HdPython {
+  foreach ($v in @("-3.12", "-3.13", "-3.11", "-3.14", "-3.10")) {   # 3.14 + 3.12 tested; torch 2.11 has all of these
+    try { $o = (& py $v --version 2>&1 | Out-String); if ($LASTEXITCODE -eq 0 -and $o -match 'Python 3\.1[0-4]') { return ,@("py", $v) } } catch {}
+  }
+  foreach ($c in @(@("python"))) {
+    try { $o = (& $c[0] --version 2>&1 | Out-String); if ($LASTEXITCODE -eq 0 -and $o -match 'Python 3\.1[0-4]') { return ,$c } } catch {}
+  }
+  return $null
+}
+function DirBytes([string]$d) {
+  if (-not (Test-Path -LiteralPath $d)) { return 0 }
+  try { return [int64](Get-ChildItem -LiteralPath $d -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } catch { return 0 }
+}
+# run a hidden process; progress = how much a folder has grown toward what we expect. Returns @(exitcode, last line)
+function RunGrow([string]$exe, [string[]]$argv, [string]$dir, [int64]$expect, [int]$p0, [int]$p1, [string]$msg) {
+  $log = Join-Path $HdDir ("job_" + $p0 + ".log")
+  $q = $argv | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }
+  $start = DirBytes $dir
+  $p = Start-Process -FilePath $exe -ArgumentList ($q -join " ") -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + ".err")
+  $null = $p.Handle  # without this, ExitCode is $null after the process ends (PowerShell 5.1) and every step "fails"
+  try {
+    while (-not $p.HasExited) {
+      Start-Sleep 3
+      $grown = [math]::Max([int64]0, [int64]((DirBytes $dir) - $start))
+      $pct = $p0 + [int][math]::Min($p1 - $p0, [math]::Floor(($p1 - $p0) * $grown / [math]::Max([double]1, [double]$expect)))
+      Say "running" $pct $msg @{ done_mb = [int]($grown / 1MB); total_mb = [int]($expect / 1MB) }
+    }
+  } finally {
+    # this job failing must not leave pip running on its own (a Retry would race it)
+    if (-not $p.HasExited) { try { & taskkill /PID $p.Id /T /F 2>&1 | Out-Null } catch {} }
+  }
+  $p.WaitForExit()
+  # last line: stdout when it worked (warnings go to stderr), stderr first when it failed
+  $files = if ($p.ExitCode -eq 0) { @($log, ($log + ".err")) } else { @(($log + ".err"), $log) }
+  $last = ""
+  foreach ($f in $files) {
+    if ($last -or -not (Test-Path -LiteralPath $f)) { continue }
+    $t = (Get-Content -LiteralPath $f -Tail 5 -ErrorAction SilentlyContinue | Where-Object { $_ -match '\S' } | Select-Object -Last 1)
+    if ($t) { $last = [string]$t }
+  }
+  return @($p.ExitCode, $last)
+}
+if ($Action -eq "voice_sample_hd") {
+  $wav = Join-Path $HdDir "sample.wav"
+  if (-not (Test-Path -LiteralPath $wav)) { Say "failed" 0 "HD voices aren't installed yet"; exit 1 }
+  Say "running" 50 "playing a sample"
+  try { $sp = New-Object System.Media.SoundPlayer $wav; $sp.PlaySync(); Say "done" 100 "sample played" }
+  catch { Say "failed" 0 ("no sample: " + $_.Exception.Message) }
+  exit 0
+}
+if ($Action -eq "voice_install_hd") {
+  try {
+    # 1. the graphics card: NVIDIA, 6 GB+, RTX 20 or newer
+    Say "running" 1 "checking the graphics card"
+    $smi = $null
+    foreach ($c in @("nvidia-smi", (Join-Path $env:SystemRoot "System32\nvidia-smi.exe"))) {
+      try { $smi = (& $c --query-gpu=name,memory.total,compute_cap --format=csv,noheader,nounits 2>$null | Select-Object -First 1); if ($smi) { break } } catch {}
+    }
+    if (-not $smi) { Say "failed" 0 "HD voices need an NVIDIA graphics card (none found). Standard voices work on any PC."; exit 1 }
+    $g = $smi -split ',\s*'
+    $gname = $g[0].Trim(); $vram = [int]($g[1].Trim()); $cc = [double]::Parse($g[2].Trim(), [Globalization.CultureInfo]::InvariantCulture)
+    if ($cc -lt 7.5) { Say "failed" 0 ("HD voices need an RTX 20 series card or newer (found " + $gname + "). Standard voices work fine."); exit 1 }
+    if ($vram -lt 5800) { Say "failed" 0 ("HD voices need 6 GB of video memory (" + $gname + " has " + [math]::Round($vram / 1024, 1) + " GB). Standard voices work fine."); exit 1 }
+    $warn = if ($vram -lt 7800) { " (6 GB card: use a small AI model, 3-4B)" } else { "" }
+    $free = (Get-PSDrive -Name ($env:LOCALAPPDATA.Substring(0, 1))).Free
+    if ($free -lt 11GB) { Say "failed" 0 ("HD voices need about 10 GB of free disk space on " + $env:LOCALAPPDATA.Substring(0, 2) + " (" + [math]::Round($free / 1GB, 1) + " GB free)."); exit 1 }
+    New-Item -ItemType Directory -Force -Path $HdDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $HdDir "gpu.txt"), ("name=" + $gname + "`nvram_mb=" + $vram + "`ncc=" + $cc + "`n"), $utf8)
+    # 2. private Python
+    $vpy = Join-Path $HdDir "venv\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $vpy)) {
+      Say "running" 2 ("making a private Python for HD voices" + $warn)
+      $py = HdPython
+      if ($py -eq $null) { Say "failed" 0 "Python 3.10-3.14 is missing. Run Setup.cmd again (it installs Python), then press Retry."; exit 1 }
+      $a = @($py | Select-Object -Skip 1) + @("-I", "-m", "venv", (Join-Path $HdDir "venv"))
+      & $py[0] @a 2>&1 | Out-Null
+      if (-not (Test-Path -LiteralPath $vpy)) { Say "failed" 0 "could not make the private Python (venv)"; exit 1 }
+    }
+    $venv = Join-Path $HdDir "venv"
+    $pipBase = @("-I", "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--no-cache-dir", "--progress-bar", "off")
+    # 3. PyTorch with CUDA (the big one: ~3 GB download, ~5 GB on disk). Skipped if a CUDA build is there (resume).
+    # Whole-line match: Python 3.13+ echoes the -c source in a traceback, so a bare 'cuda' match lies.
+    $tq = "import torch; print('TORCH=' + ('gpu' if torch.version.cuda else 'cpu'))"
+    $o = (& $vpy -I -c $tq 2>&1 | Out-String)
+    if ($o -notmatch '(?m)^TORCH=gpu\s*$') {
+      $force = if ($o -match '(?m)^TORCH=cpu\s*$') { @("--force-reinstall") } else { @() }  # a CPU build sneaked in
+      $r = RunGrow $vpy ($pipBase + $force + $TorchPin + @("--index-url", $TorchIndex)) $venv 4800MB 3 60 ("downloading PyTorch for your " + $gname + " (about 3 GB)" + $warn)
+      if ($r[0] -ne 0) {
+        # pinned version gone from the index: newest cu128 build instead
+        $r = RunGrow $vpy ($pipBase + $force + @("torch", "torchaudio", "--index-url", $TorchIndex)) $venv 4800MB 3 60 "downloading PyTorch (about 3 GB)"
+        if ($r[0] -ne 0) { Say "failed" 0 ("could not install PyTorch: " + $r[1]); exit 1 }
+      }
+      $o = (& $vpy -I -c $tq 2>&1 | Out-String)
+      if ($o -notmatch '(?m)^TORCH=gpu\s*$') { Say "failed" 0 "PyTorch installed without graphics card support. Press Retry."; exit 1 }
+    }
+    # the rest must never swap PyTorch for the plain (CPU-only) one from PyPI: pin what's installed
+    $cons = Join-Path $HdDir "constraints.txt"
+    $o = (& $vpy -I -c "import torch, torchaudio; print('PIN=torch==' + torch.__version__); print('PIN=torchaudio==' + torchaudio.__version__)" 2>&1 | Out-String)
+    $pins = @([regex]::Matches($o, '(?m)^PIN=(\S+)') | ForEach-Object { $_.Groups[1].Value })
+    [IO.File]::WriteAllText($cons, (($pins -join "`n") + "`n"), $utf8)
+    $pipBase += @("-c", $cons)
+    # 4. Chatterbox + what it needs (English)
+    $r = RunGrow $vpy ($pipBase + $HdDeps) $venv 700MB 60 70 "installing the HD voice engine"
+    if ($r[0] -ne 0) { Say "failed" 0 ("could not install the HD voice engine: " + $r[1]); exit 1 }
+    $r = RunGrow $vpy ($pipBase + @("--no-deps") + $HdNoDeps) $venv 5MB 70 71 "installing Chatterbox"
+    if ($r[0] -ne 0) { Say "failed" 0 ("could not install Chatterbox: " + $r[1]); exit 1 }
+    # Piper inside the HD Python too: it covers background chatter and the first seconds (optional)
+    $r = RunGrow $vpy ($pipBase + @($PiperPin)) $venv 40MB 71 72 "installing the light voices for background talk"
+    $o = (& $vpy -I -c "import torch, torchaudio, chatterbox.tts, sounddevice, perth; print('LOAD=' + str(torch.cuda.is_available()))" 2>&1 | Out-String)
+    if ($o -notmatch '(?m)^LOAD=True\s*$') {
+      if ($o -match '(?m)^LOAD=False\s*$') { Say "failed" 0 "PyTorch can't use the graphics card. Update the NVIDIA driver, then press Retry."; exit 1 }
+      Say "failed" 0 ("HD engine installed but won't load: " + ($o.Trim() -split "`n" | Select-Object -Last 1)); exit 1
+    }
+    # 5. the model (~3 GB, Hugging Face cache in voice_hd\hf; resumes)
+    $env:HF_HOME = Join-Path $HdDir "hf"
+    $env:HF_HUB_DISABLE_TELEMETRY = "1"
+    Remove-Item Env:HF_HUB_OFFLINE -ErrorAction SilentlyContinue
+    $r = RunGrow $vpy @("-I", (Join-Path $here "alifetalk_hd_check.py"), "fetch", $HdDir) (Join-Path $HdDir "hf") 3200MB 72 95 "downloading the HD voice model (about 3 GB)"
+    if ($r[1] -notmatch '^OK') { Say "failed" 0 ("could not download the HD model: " + $r[1]); exit 1 }
+    # 6. a real line on the graphics card (catches driver / memory problems now, not mid-game)
+    Say "running" 96 "testing a voice on the graphics card"
+    $env:HF_HUB_OFFLINE = "1"
+    $o = (& $vpy -I (Join-Path $here "alifetalk_hd_check.py") smoke $HdDir (Join-Path $here "voices\hd_refs") 2>$null | Out-String)
+    $last = ($o.Trim() -split "`n" | Select-Object -Last 1)
+    if ($last -notmatch '^OK') { Say "failed" 0 $last; exit 1 }
+    [IO.File]::WriteAllText((Join-Path $HdDir "ready.txt"), ("engine=chatterbox-tts 0.1.7`ncheck=" + $last + "`nt=" + (NowMs) + "`n"), $utf8)
+    Get-ChildItem -LiteralPath $HdDir -Filter "job_*.log*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Say "done" 100 ("HD voices installed: " + ($last -replace '^OK\s*', ''))
+  } catch { Say "failed" 0 ("HD voice install failed: " + $_.Exception.Message); exit 1 }
   exit 0
 }
 

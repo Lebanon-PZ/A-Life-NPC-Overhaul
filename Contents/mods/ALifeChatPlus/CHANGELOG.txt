@@ -2,6 +2,35 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 28 2026 (night): HD NPC VOICES (docs/PLAN-VOICE-HD.md). Coded + harness-tested + engine run for real on a
+  5070 Ti, not played, not tested on a 3060/4060 yet.
+  * Optional second voice quality: AI tab > NPC voices > Quality > HD. Chatterbox (Resemble AI, MIT, standard model)
+    on an NVIDIA card (RTX 20+, 6 GB+), cloning 39 REAL readers (LibriSpeech test-clean, CC BY 4.0; samples shipped
+    in bridge/voices/hd_refs, ~4.5 MB). Standard (Piper) stays the default and covers background chatter.
+  * Each line is made in ONE generation (no per-sentence split) and streamed out of it: first sound ~0.3-0.5 s on a
+    5070 Ti (was 1-2 s whole-line), no gaps, ~3.5x real time, ~4 GB video memory. Speed work: T3 bf16 + one CUDA
+    graph per token, flow estimator fp16 + CUDA graphs per length bucket (300 -> 90 ms a pass), s3gen out of
+    autocast, playback through one gapless sound stream, pre-buffer grows by itself on slower cards.
+  * Mild emotion per line from the reply's tone + gesture and the NPC's mood / fear / hurt / grief: calm, worried,
+    angry, scared, grief, happy (exaggeration 0.5-0.75, cfg 0.45-0.5). AI tab: Feeling flat / mild / strong.
+    With HD on, the reply prompt lets the text carry delivery ("!", "...", broken-off sentences).
+  * Voice lock: ALifeVoiceCast gets a second slot "hd" per NPC (picked once, no twins, change voice moves both
+    slots, admin reset clears both, MP client never saves). req.voice.hd = {id, ex}. Settings voiceHdCast,
+    voiceHdLively, voiceHdBandCost (small set: wrong age band = a cost, not a filter; test found 10/30 distinct
+    before, 18/30 after).
+  * Bubble waits for the HD voice: a reply bubble is held (A-Life draws nothing before startMs) until the voice
+    starts, max voiceBubbleWaitHdMaxMs (1.5 s); early "spoke" news at sound start, real length after. Settings
+    voiceBubbleWaitHd, voiceBubbleWaitHdMaxMs.
+  * Install (helper job voice_install_hd): GPU check (NVIDIA, RTX 20+, 6 GB, 10 GB disk), private Python, PyTorch
+    CUDA 12.8, Chatterbox without its torch 2.6 pin (RTX 50 needs torch 2.7+), English deps only, Piper inside for
+    chatter, model download (resumes), then a real test line on the card (sample.wav). ~9 GB, progress in the tab.
+    Also voice_remove_hd, voice_sample_hd. AI tab keys voice_quality, hd_stream, hd_chatter, hd_emotion.
+  * Bridge: --tts-engine hd, --hd-dir, --hd-stream, --hd-chatter, --hd-emotion, --hd-temp, --hd-watermark,
+    --hd-max-cache, --hd-voices-kept. Piper covers lines until HD is warm (~20 s) and any HD failure (GPU memory
+    full -> Piper says it). Perth watermark (inaudible) kept.
+  * Testers: bridge/"Test HD voice speed.cmd" -> Zomboid\Lua\alifeai_hd_bench.txt (alone + with the AI busy).
+  * UNVERIFIED: RTX 20 / GTX 16 (no bf16: T3 runs fp16 there), 3060/4060/4050 speed, real game play.
+
 - Nov 28 2026: NPC VOICES (docs/PLAN-VOICE.md). Coded + harness-tested (bridge engine run for real), not played.
   * People speak their lines out loud (optional, off until turned on in the AI tab > NPC voices). Piper, one voice
     pack (libritts_r, 904 speakers, CC BY 4.0), 760 kept after a quality pass. Needs the AI helper + AI on.

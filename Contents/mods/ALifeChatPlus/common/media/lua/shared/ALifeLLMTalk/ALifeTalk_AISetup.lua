@@ -376,12 +376,13 @@ end
 local VOICE_WORD = { on = "on", waiting = "on (starts with the AI)", missing = "not installed", off = "off", off_installed = "off" }
 function K.voiceJob(s)
     local job = s and s.job or nil
-    if job and (job.action == "voice_install" or job.action == "voice_remove" or job.action == "voice_sample") then return job end
+    if job and type(job.action) == "string" and string.sub(job.action, 1, 6) == "voice_" then return job end -- standard + HD voice jobs
     return nil
 end
 function K.voiceWord(s)
     local job = K.voiceJob(s)
     if job and job.state == "running" and job.action == "voice_install" then return tr("VoiceSettingUp", "setting up {1}%", math.floor(job.progress or 0)) end
+    if job and job.state == "running" and job.action == "voice_install_hd" then return tr("VoiceSettingUpHd", "HD {1}%", math.floor(job.progress or 0)) end
     local v = s and s.npcVoice or "off"
     return tr("VoiceWord_" .. tostring(v), VOICE_WORD[v] or "off")
 end
@@ -389,9 +390,10 @@ function K.voiceText(s)
     local out = " <LINE> " .. GOLD .. tr("VoiceTitle", "NPC VOICES") .. TXT .. "  " .. GREY .. tr("VoiceTag", "(your PC: about 200 MB of memory, light CPU, no graphics card)") .. TXT .. " <LINE> "
     local job = K.voiceJob(s)
     local v = s.npcVoice or "off"
-    if job and job.state == "running" and job.action == "voice_install" then
+    if job and job.state == "running" and (job.action == "voice_install" or job.action == "voice_install_hd") then
         return out .. tr("VoiceInstalling", "Setting up: {1} ({2}). You can keep playing.", jobLine(job), esc(job.msg or "")) .. " <LINE> "
     end
+    out = out .. K.hdText(s)
     if job and job.state == "failed" and job.t and nowMs() - job.t < 600000 then
         out = out .. RED .. tr("VoiceFailed", "Didn't work: {1}", esc(job.msg or "?")) .. TXT .. " <LINE> "
     end
@@ -401,6 +403,70 @@ function K.voiceText(s)
     return out .. tr("VoiceOff", "Off. Press NPC voices to turn them on (one download, about 150 MB).") .. " <LINE> "
 end
 function K.voiceSet(key, value) A.voiceSet(playerOf(), key, value) end
+-- HD voices line under the NPC voices title (only when HD is picked or installed: no nagging otherwise)
+function K.hdText(s)
+    local h = s.hdVoice or "off"
+    local q = K.advValue("voice_quality")
+    if h == "on" then return GREEN .. tr("HdOn", "HD voices on (graphics card).") .. TXT .. " <LINE> " end
+    if h == "waiting" then return tr("HdWaiting", "HD voices installed; they start with the AI and NPC voices on.") .. " <LINE> " end
+    if h == "missing" or q == "hd" and not A.hdInstalled(s) then return YELLOW .. tr("HdMissing", "HD picked, not downloaded yet. NPC voices > Quality > HD.") .. TXT .. " <LINE> " end
+    if h == "off_installed" then return GREY .. tr("HdIdle", "HD voices installed, standard picked.") .. TXT .. " <LINE> " end
+    return ""
+end
+-- HD: say what it needs before the big download
+function K.hdConfirm()
+    local text = " <SIZE:medium> " .. tr("HdAskT", "Download HD voices?") .. " <LINE> <SIZE:small> "
+        .. tr("HdAsk", "HD voices are made on your graphics card with Chatterbox, cloned from real people's recordings: much more natural, with feeling (scared, angry, grieving) that fits the line. <LINE> <LINE> Needs: an NVIDIA card, RTX 20 series or newer, 6 GB of video memory or more (8 GB+ is comfortable next to the AI model). About 9 GB download and disk space (PyTorch 5 GB, voice model 3 GB), 10 to 30 minutes. Own folder on your PC; nothing else changes. <LINE> <LINE> In game: the voice starts in about half a second on recent cards, a bit more on older ones. Background chatter stays on the light voices. Standard voices are still there; switch back any time; NPC voices > Remove HD files frees the space. <LINE> <LINE> Download now?")
+    local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+    local w, h = math.min(600, sw - 40), math.min(400, sh - 40)
+    local modal = ISModalRichText:new((sw - w) / 2, (sh - h) / 2, w, h, text, true, nil, function(_, button)
+        if button and button.internal == "YES" then
+            local setup = K.setup(); setup.voice_quality = "hd"
+            K.send("voice_install_hd", nil, setup)
+        end
+    end)
+    modal:initialise(); modal:addToUIManager()
+end
+-- the Quality submenu: Standard / HD (+ HD's own options when HD is picked)
+function K.hdMenu(cm, busy)
+    local s = A.last or {}
+    local q = K.advValue("voice_quality")
+    local hdIn = A.hdInstalled(s)
+    local opt = cm:addOption(tr("VoiceQuality", "Quality: {1}", q == "hd" and tr("QualityHd", "HD") or tr("QualityStd", "standard")), nil, nil)
+    tip(opt, tr("TipVoiceQuality", "Standard: light, any PC, no graphics card. HD: natural voices with feeling, made on an NVIDIA graphics card (6 GB+)."))
+    local m = ISContextMenu:getNew(cm)
+    cm:addSubMenu(opt, m)
+    m:addOption(tr("QualityStdLong", "Standard (light, any PC)") .. (q ~= "hd" and " *" or ""), nil, function() K.voiceSet("voice_quality", "standard") end)
+    local o = m:addOption((hdIn and tr("QualityHdLong", "HD (graphics card)") or tr("QualityHdDl", "HD (download about 9 GB)")) .. (q == "hd" and " *" or ""), nil, function()
+        if hdIn then K.voiceSet("voice_quality", "hd") else K.hdConfirm() end
+    end)
+    if busy and not hdIn then o.notAvailable = true end
+    if q ~= "hd" then return end
+    local function sub(label, key, words, tipText)
+        local so = m:addOption(label, nil, nil)
+        tip(so, tipText)
+        local sm = ISContextMenu:getNew(m)
+        m:addSubMenu(so, sm)
+        local a = A.advOf(key)
+        local cur = K.advValue(key)
+        for _, x in ipairs(a.words) do
+            sm:addOption((words[x] or x) .. (x == a.default and (" " .. tr("Default", "(default)")) or "") .. (x == cur and " *" or ""), nil, function() K.voiceSet(key, x) end)
+        end
+    end
+    sub(tr("HdEmotion", "Feeling: {1}", K.advValue("hd_emotion")), "hd_emotion",
+        { flat = tr("EmoFlat", "flat (same every line)"), mild = tr("EmoMild", "mild"), strong = tr("EmoStrong", "stronger (still natural)") },
+        tr("TipHdEmotion", "How much a mood (scared, angry, grieving) colors the voice. Kept natural at every level."))
+    sub(tr("HdStream", "Start early: {1}", K.advValue("hd_stream")), "hd_stream",
+        { on = tr("StreamOn", "on (talks while the line is still being made)"), off = tr("StreamOff", "off (whole line first, then talk)") },
+        tr("TipHdStream", "On: the voice starts in about half a second. Off: waits until the whole line is made (a second or two)."))
+    sub(tr("HdChatter", "Background talk in HD: {1}", K.advValue("hd_chatter")), "hd_chatter",
+        { off = tr("ChatterOff", "off (light voices, less graphics card)"), on = tr("ChatterOn", "on (more graphics card)") },
+        tr("TipHdChatter", "People chatting among themselves. Off keeps the graphics card for the game and the AI."))
+    if hdIn then
+        local so = m:addOption(tr("HdSample", "Play an HD sample"), nil, function() K.send("voice_sample_hd") end)
+        if busy then so.notAvailable = true end
+    end
+end
 -- first switch-on: say what it downloads, then go
 function K.voiceConfirm()
     local text = " <SIZE:medium> " .. tr("VoiceAskT", "Turn on NPC voices?") .. " <LINE> <SIZE:small> "
@@ -454,6 +520,7 @@ function K.voiceMenu(cm)
             m:addOption(name .. (x == a.default and (" " .. tr("Default", "(default)")) or "") .. (x == cur and " *" or ""), nil, function() K.voiceSet(key, x) end)
         end
     end
+    K.hdMenu(cm, busy)
     sub(tr("VoiceVolume", "Volume: {1}%", K.advValue("voice_volume")), "voice_volume", nil,
         tr("TipVoiceVolume", "How loud the voices are. Further away is quieter on top of this."))
     sub(tr("VoiceCpu", "CPU use: {1}", K.advValue("voice_threads")), "voice_threads",
@@ -471,8 +538,16 @@ function K.voiceMenu(cm)
         tip(o, tr("TipVoiceRemove", "Deletes the voice engine and voice pack from your PC. Everyone keeps their voice for when you turn it back on."))
         if busy then o.notAvailable = true end
     end
+    if A.hdInstalled(s) then
+        local o = cm:addOption(tr("HdRemove", "Remove HD voice files (frees about 9 GB)"), nil, function()
+            K.voiceSet("voice_quality", "standard"); K.send("voice_remove_hd")
+        end)
+        tip(o, tr("TipHdRemove", "Deletes PyTorch and the HD voice model from your PC. Standard voices stay. Everyone keeps their voice."))
+        if busy then o.notAvailable = true end
+    end
     if job and job.state == "failed" then
-        local o = cm:addOption(tr("VoiceRetry", "Retry"), nil, function() K.send(job.action == "voice_remove" and "voice_remove" or "voice_install") end)
+        local retry = { voice_remove = "voice_remove", voice_install_hd = "voice_install_hd", voice_remove_hd = "voice_remove_hd" }
+        local o = cm:addOption(tr("VoiceRetry", "Retry"), nil, function() K.send(retry[job.action] or "voice_install") end)
         tip(o, esc(job.msg or ""))
     end
 end

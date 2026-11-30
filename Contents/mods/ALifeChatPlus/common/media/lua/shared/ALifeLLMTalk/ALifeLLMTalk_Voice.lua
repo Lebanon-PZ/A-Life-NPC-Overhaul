@@ -95,6 +95,30 @@ table.insert(M.requestExtras, function(req, player, listener, now)
     end
 end)
 
+-- pre-1.0 NPC voices, "voice follows the line": the game voices each line as it is drawn (ALifeVoiceBubble, client).
+-- Requests then say voiceByGame = true and the bridge stops voicing its own raw replies (radio/walkie/bulletin still do).
+-- MP server: the clients draw (and voice) the lines, so the flag goes out when the setting is on.
+function M.voiceByGame()
+    if M.settings.voiceFollowsLine == false then return false end
+    if type(ALifeSide) == "table" and ALifeSide.mpServer() then return true end
+    return type(ALifeVoiceBubble) == "table" and type(ALifeVoiceBubble.follows) == "function" and ALifeVoiceBubble.follows() == true
+end
+-- how the NPC feels right now (HD voices: mild emotion), kept from the last request about them
+M.voiceMood = M.voiceMood or {}
+function M.voiceMoodNote(req)
+    local uid = type(req) == "table" and req.uid or nil
+    if uid == nil then return end
+    local ps = type(req.psyche) == "table" and req.psyche or {}
+    local npc = type(req.npc) == "table" and req.npc or {}
+    local parts = {}
+    if type(ps.mood) == "string" and ps.mood ~= "" then parts[#parts + 1] = ps.mood end
+    if type(npc.mood) == "string" and npc.mood ~= "" then parts[#parts + 1] = npc.mood end
+    if npc.scared then parts[#parts + 1] = "afraid" end
+    if npc.hurt then parts[#parts + 1] = "hurt" end
+    local loss = type(req.loss) == "table" and tonumber(req.loss.n) ~= nil and tonumber(req.loss.n) > 0 or false
+    M.voiceMood[tostring(uid)] = { mood = table.concat(parts, " "), loss = loss, at = nowMs() }
+end
+
 if M.settings.voice == nil then M.settings.voice = true end
 if M.settings.pttKey == nil then M.settings.pttKey = "KEY_GRAVE" end
 if type(M.fileKeys) == "table" then

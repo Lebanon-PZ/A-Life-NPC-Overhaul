@@ -63,8 +63,22 @@ function K.plain(shell, text, color, kind, uid)
                 end
             end
         end
-        local ok = pcall(sp.engineLine, shell, text, { r, g, b })
-        if not ok then return nil end
+        -- pre-1.0 NPC voices: the voice says this line (ALifeVoiceBubble); with HD voices it shows when the voice starts
+        local V = ALifeVoiceBubble
+        local vid = nil
+        if type(V) == "table" and type(V.begin) == "function" then
+            local okV, id = pcall(V.begin, shell, text, kind, uid)
+            if okV then vid = id end
+        end
+        local rgb = { r, g, b }
+        local function drawIt() return pcall(sp.engineLine, shell, text, rgb) end
+        if vid ~= nil and V.later(vid, drawIt) then
+            pcall(V.commit, vid)
+        else
+            local ok = drawIt()
+            if not ok then if vid ~= nil then V.cancel(vid) end; return nil end
+            if vid ~= nil then pcall(V.commit, vid) end
+        end
         K.shown[#K.shown + 1] = now
         K.metrics.plain = K.metrics.plain + 1
     else
@@ -122,9 +136,20 @@ function K.install()
             local ok, res = pcall(K.plain, shell, text, color, kind, uid)
             if ok and res == true then return true end
         end
+        -- pre-1.0 NPC voices: a line A-Life draws is voiced as drawn (ALifeVoiceBubble tags + fits its bubble)
+        local V = ALifeVoiceBubble
+        local vid, oldCur = nil, nil
+        if type(V) == "table" and type(V.begin) == "function" and type(text) == "string" then
+            local okV, id = pcall(V.begin, shell, text, kind, uid)
+            if okV and id ~= nil then vid, oldCur = id, V.current; V.current = id end
+        end
         if skip then E.skip = true end
         local ok, res = pcall(origDisplay, shell, text, color, kind, uid)
         if skip then E.skip = false end
+        if vid ~= nil then
+            V.current = oldCur
+            if ok and res == true then pcall(V.commit, vid) else V.cancel(vid) end
+        end
         if not ok then error(res, 0) end
         return res
     end

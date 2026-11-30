@@ -137,7 +137,7 @@ class Speaker:
             "uid": str(uid), "text": text, "kind": kind, "prio": PRIO.get(kind, 2), "radio": bool(radio or kind == "radio"),
             "id": sid, "ls": _num(vz.get("ls"), 0.8, 1.3, 1.0), "ns": _num(vz.get("ns"), 0.2, 0.9, 0.667),
             "nw": _num(vz.get("nw"), 0.2, 1.2, 0.8), "pitch": _num(vz.get("pitch"), 0.9, 1.1, 1.0),
-            "vol": _num(vz.get("vol"), 0, 1, 1.0), "t": time.time(),
+            "vol": _num(vz.get("vol"), 0, 1, 1.0), "t": time.time(), "line": vz.get("line"),
         }
         if item["vol"] <= 0.02:
             return False
@@ -324,7 +324,10 @@ class Speaker:
             it["reported"] = True
         if self.push is not None:
             try:
-                self.push("spoke", it["uid"], [str(int(it["start"] * 1000)), str(int(it["total"] * 1000))])
+                f = [str(int(it["start"] * 1000)), str(int(it["total"] * 1000))]
+                if it.get("line") is not None:
+                    f.append(str(it["line"]))  # pre-1.0: which drawn line this voice is (the game fits THAT bubble)
+                self.push("spoke", it["uid"], f)
             except Exception as e:
                 self.log(f"voice: could not tell the game the line length: {e}")
 

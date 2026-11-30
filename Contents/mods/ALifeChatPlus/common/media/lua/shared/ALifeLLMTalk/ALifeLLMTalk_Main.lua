@@ -28,7 +28,7 @@ ALifeLLMTalk = ALifeLLMTalk or {}
 local M = ALifeLLMTalk
 local earlySettings = type(M.settings) == "table" and M.settings or nil -- pre-1.0: shared modules' keys (AA_Side)
 
-M.VERSION = "0.8.11.2" -- bridge protocol version: the bridge warns when older than this. Mod version is in mod.info.
+M.VERSION = "0.8.12" -- bridge protocol version: the bridge warns when older than this. Mod version is in mod.info.
 M.REQ_FILE = "alifetalk_request.json"
 M.REPLY_FILE = "alifetalk_reply.txt"
 M.STATUS_FILE = "alifetalk_status.txt"
@@ -1487,6 +1487,10 @@ function M.pump(now)
             if ok and request ~= nil and M.settings.pronounFix == false then request.pronounFix = false end -- 0.5.2.5
             if ok and request ~= nil and M.settings.orderRule == false then request.orderRule = false end -- 0.5.2.5
             if ok and request ~= nil then request.modv = M.VERSION end -- 0.5.2.6: the bridge logs a version mismatch too
+            if ok and request ~= nil and type(M.voiceByGame) == "function" and M.voiceByGame() then
+                request.voiceByGame = true -- pre-1.0 NPC voices: the game voices the line it draws, not the bridge
+                if M.voiceMoodNote then pcall(M.voiceMoodNote, request) end
+            end
             if ok and request ~= nil and M.deadFactsFor and M.settings.deathFacts ~= false then -- 0.5.2.6 [pt254u]: never cut
                 local du = request.uid or job.uid or (job.listener and job.listener.record and job.listener.record.uid) or nil
                 local okD, facts = pcall(M.deadFactsFor, du)

@@ -33,8 +33,10 @@ C.DEFAULTS = {
     voiceAgeOld = 52,       -- this age and up = old voices
     voicePick = 8,          -- choose among this many best-fitting voices (bigger = more variety, less fit)
     voiceTwinCost = 3000,    -- how hard to avoid a voice another NPC already has
-    voiceNear = 4,          -- tiles: full volume this close
+    voiceNear = 2,          -- tiles: full volume this close (talking distance)
+    voiceFalloff = 1,       -- how fast a voice fades past that: 1 = real life (half as loud each time the distance doubles)
     voiceRange = 30,        -- tiles: silent from this far (desktop volume until the Java audio mod)
+    voiceFloorMul = 0.4,    -- each floor between you and them (desktop volume: no walls yet)
     voicePitchJitter = 3,   -- +- percent of small per-NPC pitch change
     voiceHdCast = true,     -- also pick + lock an HD voice (Chatterbox) per NPC; off = HD uses the stand-in by sex
     voiceHdLively = 10,     -- HD: +- hundredths of emotion strength from how lively the voice is (0 = same for all)
@@ -274,18 +276,24 @@ end
 function C.reset(uid) if ALifeSide.world() then C.bucket()[tostring(uid)] = nil; return true end return false end
 
 -- volume from distance (tiles): 1 near, 0 at voiceRange
-function C.volume(d)
+-- pre-1.0 fix (Joe: "distance based volume isnt working"): it faded in a straight line from 4 to 30 tiles, but a line
+-- is only heard (shown + voiced) out to earshot, ~14 tiles; over that whole range the voice lost at most ~4 dB, which
+-- nobody can hear. Now real-life falloff: (near / d) ^ voiceFalloff, -6 dB per doubling at 1 (14 tiles = -17 dB).
+function C.volume(d, floors)
     d = tonumber(d)
     if d == nil then return 1 end
-    local near, far = num(C.setting("voiceNear"), 4), num(C.setting("voiceRange"), 30)
-    if d <= near then return 1 end
+    local near, far = math.max(0.5, num(C.setting("voiceNear"), 2)), num(C.setting("voiceRange"), 30)
     if d >= far then return 0 end
-    return math.floor((1 - (d - near) / (far - near)) * 100 + 0.5) / 100
+    local v = 1
+    if d > near then v = (near / d) ^ math.max(0, num(C.setting("voiceFalloff"), 1)) end
+    local f = math.floor(math.abs(tonumber(floors) or 0) + 0.5)
+    if f > 0 then v = v * math.max(0, math.min(1, num(C.setting("voiceFloorMul"), 0.4))) ^ f end
+    return math.floor(v * 100 + 0.5) / 100
 end
 -- what goes in req.voice for the bridge
-function C.forRequest(uid, d)
+function C.forRequest(uid, d, floors)
     local v = C.ensure(uid)
-    local out = { vol = C.volume(d) }
+    local out = { vol = C.volume(d, floors) }
     if v then out.id, out.ls, out.ns, out.nw, out.pitch = v.id, v.ls, v.ns, v.nw, v.pitch end
     if type(ALifeVoiceTagsHD) == "table" then
         local h = C.ensure(uid, "hd")

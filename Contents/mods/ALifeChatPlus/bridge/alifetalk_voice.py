@@ -12,6 +12,7 @@ Speech out (NPC voices): alifetalk_tts.py (Piper libritts_r, voice locked per NP
 pip install faster-whisper sounddevice numpy piper-tts keyboard      (each is optional; missing ones are reported)
 """
 import hashlib
+import json
 import os
 import threading
 import time
@@ -52,6 +53,8 @@ class Voice:
         self.tts_ok = self._init_tts() if args.voice in ("out", "both") else False
         if self.stt_ok:
             threading.Thread(target=self._ptt_loop, daemon=True).start()
+        if self.tts_ok:
+            threading.Thread(target=self._lines_loop, daemon=True).start()
 
     # ------------------------------------------------------------------ speech in
     def _init_stt(self):
@@ -172,6 +175,86 @@ class Voice:
             self.log(f"voice: NPC voices off ({e}). Turn NPC voices on in the AI tab.")
             return False
         return self.speaker.ok
+
+    # pre-1.0 "voice follows the line": the game writes each line it DRAWS (exact text, only lines that show) to
+    # alifetalk_voice_lines.txt, one JSON row each: {s: game session, n: line id, uid, kind, text, vz}. Read fast,
+    # each new row spoken once; rows already there when the bridge starts are old (skipped).
+    LINES = "alifetalk_voice_lines.txt"
+
+    def lines_new(self, raw, state):
+        """Rows not spoken yet. state = {"first", "sess", "last"}; returns (rows, complete)."""
+        rows, complete = [], True
+        for line in (raw or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                complete = False  # half-written: read again
+                continue
+            if isinstance(r, dict):
+                rows.append(r)
+        if state.get("first", True):
+            state["first"] = False
+            if rows:
+                state["sess"] = str(rows[-1].get("s"))
+                state["last"] = max([self._n(r) for r in rows if str(r.get("s")) == state["sess"]] or [0])
+            return [], complete
+        out = []
+        for r in rows:
+            s, n = str(r.get("s")), self._n(r)
+            if s != state.get("sess"):
+                state["sess"], state["last"] = s, 0
+            if n <= state.get("last", 0):
+                continue
+            state["last"] = n
+            out.append(r)
+        return out, complete
+
+    @staticmethod
+    def _n(r):
+        try:
+            return int(r.get("n") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def say_row(self, r):
+        modes = set(x.strip() for x in (getattr(self.a, "speak_modes", "") or "").split(",") if x.strip())
+        kind = str(r.get("kind") or "react")
+        if modes and kind not in modes:
+            return False
+        text = str(r.get("text") or "").strip()
+        vz = dict(r.get("vz")) if isinstance(r.get("vz"), dict) else {}
+        vz["line"] = self._n(r)
+        self.speak(r.get("uid") or "", vz.get("sex"), vz.get("age"), text, radio=False, kind=kind, vz=vz)
+        return True
+
+    def _lines_loop(self):
+        path = os.path.join(self.dir, self.LINES)
+        state, seen = {"first": True}, None
+        while not self.stop:
+            time.sleep(0.08)
+            try:
+                st = os.stat(path)
+            except OSError:
+                state["first"] = False  # no file yet: nothing old to skip
+                continue
+            sig = (st.st_mtime_ns, st.st_size)
+            if sig == seen:
+                continue
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    raw = f.read()
+            except OSError:
+                continue
+            rows, complete = self.lines_new(raw, state)
+            seen = sig if complete else None
+            for r in rows:
+                try:
+                    self.say_row(r)
+                except Exception as e:
+                    self.log(f"voice: could not say a line ({e})")
 
     def speak(self, uid, sex, age, text, radio=False, kind="reply", vz=None):
         if not self.tts_ok:

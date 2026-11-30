@@ -546,7 +546,8 @@ class SpeakerHD:
         ex, cfg = self.emotion.get(mood) or self.emotion.get("calm") or (0.5, 0.5)
         ex = _num(ex + _num(hd.get("ex"), -0.2, 0.2, 0.0), 0.25, 1.0, 0.5)
         item = {"uid": str(uid), "text": text, "kind": kind, "prio": prio, "radio": bool(radio or kind == "radio"),
-                "vid": vid, "ex": ex, "cfg": cfg, "mood": mood, "vol": _num(vz.get("vol"), 0, 1, 1.0), "t": time.time()}
+                "vid": vid, "ex": ex, "cfg": cfg, "mood": mood, "vol": _num(vz.get("vol"), 0, 1, 1.0), "t": time.time(),
+                "line": vz.get("line")}
         if item["vol"] <= 0.02:
             return False
         with self.lock:
@@ -699,7 +700,8 @@ class SpeakerHD:
                     except Exception:
                         pass
                 if self.piper is not None and not it.get("start"):
-                    self.piper.speak(it["uid"], it["text"], kind=it["kind"], vz={"vol": it["vol"]}, radio=it["radio"])
+                    self.piper.speak(it["uid"], it["text"], kind=it["kind"], vz={"vol": it["vol"], "line": it.get("line")},
+                                     radio=it["radio"])
 
     def _say(self, it):
         np = self.np
@@ -770,7 +772,10 @@ class SpeakerHD:
                 it["reported"] = True
                 ms = it["total"]
         try:
-            self.push("spoke", it["uid"], [str(int(it["start"] * 1000)), str(int(ms * 1000))])
+            f = [str(int(it["start"] * 1000)), str(int(ms * 1000))]
+            if it.get("line") is not None:
+                f.append(str(it["line"]))  # pre-1.0: which drawn line this voice is
+            self.push("spoke", it["uid"], f)
         except Exception as e:
             self.log(f"voice: could not tell the game the line length: {e}")
 

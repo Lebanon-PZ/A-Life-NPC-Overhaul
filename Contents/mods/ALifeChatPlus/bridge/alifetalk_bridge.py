@@ -30,7 +30,10 @@ from alifetalk_memory import Memory, SUMMARY_SCHEMA, Embedder  # noqa: E402
 import alifetalk_prompts as PROMPTS  # noqa: E402  0.8.12: prompt text + AI rules from prompts.txt / alifeai_prompts.txt, live
 # pre-1.0: bug reports moved to the helper (alifeai_report.ps1): they go out with the AI off too
 
-VERSION = "0.8.11.2"  # 0.8.11.2: fail replies carry why=, fight info (zombies, youHelp, trust)
+VERSION = "0.8.12"  # 0.8.12: voice follows the line (voiceByGame + alifetalk_voice_lines.txt, spoke pushes carry the line id)
+# pre-1.0 NPC voices: with req.voiceByGame the GAME voices each line as it draws it (exact text, only lines that show);
+# the bridge voices its own result only for these (they are not drawn over anyone's head)
+SELF_VOICE_MODES = ("radio", "walkie", "bulletin")
 PLAYER_MODES = ("reply", "radio", "gift")
 REQ = "alifetalk_request.json"
 REPLY = "alifetalk_reply.txt"
@@ -2956,15 +2959,17 @@ STORY_SCHEMA = {"type": "object", "properties": {"before": {"type": "string"}, "
 PUSH = "alifetalk_push.txt"
 PUSH_LINES = []
 PUSH_SEQ = [int(time.time()) % 100000 * 10]
+PUSH_LOCK = threading.Lock()  # pre-1.0: the voice threads push too (two writers on one .tmp file collided)
 
 
 def push(path, kind, uid, fields):
     """Bridge -> game messages that are not replies (backstories). The game polls this small file every few seconds."""
     one = lambda x: str(x or "").replace("\n", " ").replace("|", "/").strip()
-    PUSH_SEQ[0] += 1
-    PUSH_LINES.append(f"{PUSH_SEQ[0]}|{one(kind)}|{one(uid)}|" + "||".join(one(f) for f in fields))
-    del PUSH_LINES[:-40]
-    write_atomic(path, "\n".join(PUSH_LINES) + "\n")
+    with PUSH_LOCK:
+        PUSH_SEQ[0] += 1
+        PUSH_LINES.append(f"{PUSH_SEQ[0]}|{one(kind)}|{one(uid)}|" + "||".join(one(f) for f in fields))
+        del PUSH_LINES[:-40]
+        write_atomic(path, "\n".join(PUSH_LINES) + "\n")
 
 
 def news_bulletin(req, args, ollama, should_abort=None):
@@ -3479,7 +3484,8 @@ def run(args):
             if args.timing or ms - (out.get("total_duration") or 0) / 1e6 > 1500:
                 log(f"  timing: seen {seen_lag:.0f} ms after the game wrote it, prep {prep_ms:.0f} ms, "
                     f"model {(out.get('total_duration') or 0) / 1e6:.0f} ms, total {ms:.0f} ms")
-            if voice is not None and result is not None and result.get("say") and not out.get("aborted"):
+            by_game = bool(req.get("voiceByGame")) and mode not in SELF_VOICE_MODES  # the game voices it as drawn
+            if voice is not None and result is not None and result.get("say") and not out.get("aborted") and not by_game:
                 kind = "written" if mode in WRITTEN_MODES else ("react" if mode in REACT_MODES else mode)
                 if kind in speak_modes:
                     vz = dict(req.get("voice") or {})
@@ -3490,6 +3496,8 @@ def run(args):
                                                            "afraid" if isinstance(npc_d, dict) and npc_d.get("scared") else "",
                                                            "hurt" if isinstance(npc_d, dict) and npc_d.get("hurt") else "") if x)
                     vz["loss"] = bool((req.get("loss") or {}).get("n")) if isinstance(req.get("loss"), dict) else False
+                    if mode in ("radio", "walkie"):
+                        vz["vol"] = 1.0  # pre-1.0: it comes out of YOUR radio (their distance made far calls silent)
                     voice.speak(req.get("uid") or npc, vz.get("sex") or (req.get("npc") or {}).get("sex"), vz.get("age"),
                                 result["say"], radio=(mode == "radio"), kind=kind, vz=vz)  # pre-1.0: vz = the NPC's locked voice
             if memory is not None and result is not None and not out.get("aborted"):

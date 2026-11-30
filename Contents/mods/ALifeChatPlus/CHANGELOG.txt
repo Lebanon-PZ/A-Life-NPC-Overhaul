@@ -23,6 +23,32 @@ pre-1.0 (work in progress toward 1.0: multiplayer)
   * Not fixed, no logs yet: NPC look changes after you walk away / reload; a joined survivor missing from "Your
     people" after sleeping. Need console.txt from the testers.
 
+- Nov 28 2026 (late, 2): NPC VOICES SAY WHAT YOU READ. Harness-tested (old code fails, new passes), not played.
+  * Joe: NPCs didn't match their text, sometimes didn't speak, sometimes the text never showed. Root cause: the
+    bridge voiced the AI's raw line the moment it was made, while the game then cut or garbled it by distance
+    (earshot), dropped it (late reply, chime dropped because you spoke, NPC busy/hurt, same-line guard), capped it
+    (plain overhead text: 3 lines a 6 s, ambient chat-window only), swapped in A-Life's own answer or a thinking line,
+    or changed words (A-Life's gendered words, injury lines). A-Life's own lines were never voiced at all.
+  * Now the voice follows the line: a line is voiced at the moment it is DRAWN, with the drawn text (ALifeTalk_Bubbles'
+    Speech.display wrapper + A-Life's Speech.sayLine). Game -> bridge: Zomboid\Lua\alifetalk_voice_lines.txt (one
+    JSON row per line, line id, locked voice, volume, tone/mood). Requests say voiceByGame, so the bridge no longer
+    voices its own replies (radio, walkie and bulletins still do: nothing is drawn for them).
+  * Voice news carries the line id: only THAT line's bubble is fitted / held. Before, any voice of an NPC refitted
+    every bubble of theirs started within 10 s (bubbles cut short, or never shown). With plain overhead text
+    (default) and HD voices, the text now waits for its voice too (max voiceBubbleWaitHdMaxMs); before, the wait
+    only worked for A-Life bubble cards. Background chatter never waits. Lines out of voice range: text only.
+  * Kinds: our AI reply = reply; A-Life answering soon after you spoke (voiceAnswerMs) = answer; A-Life talking on
+    its own = background (one at a time, dropped when late). Pain barks not voiced (voicePain).
+  * New settings: voiceFollowsLine (off = old way), voicePain, voiceAnswerMs, voiceSameLineMs, voiceLinesKept,
+    voicePushFastMs. Bridge protocol 0.8.12 (both sides bumped). Push file writes locked (voice threads push too).
+  * Not done: plain overhead text (vanilla) still times out on its own; a long voice can outlast it.
+  * Distance volume (Joe: "isnt working"): it faded in a straight line from 4 to 30 tiles, but a line is only
+    heard out to earshot (~14 tiles), so the voice lost at most ~4 dB - inaudible. Now real-life falloff: full
+    within voiceNear (2), then half as loud each time the distance doubles (voiceFalloff 1; 14 tiles = -17 dB),
+    each floor between you x voiceFloorMul (0.4), silent from voiceRange (30). Measured when the line is drawn,
+    not when the request was built. Radio / walkie calls now play at full volume (from your radio): their real
+    distance made far calls silent. New settings: voiceFalloff, voiceFloorMul; voiceNear default 4 -> 2.
+
 - Nov 28 2026 (late): FIXES. Harness-tested (old code fails, new passes), not played.
   * Right-click world menu never opened: the Fancy UI screen layer (ALifeFx) inherited ISUIElement:onRightMouseUp,
     which returns nil, and Java UIElement.onRightMouseUp counts nil as consumed (setConsumeMouseEvents(false) does

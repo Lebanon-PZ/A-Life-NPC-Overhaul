@@ -1371,8 +1371,8 @@ if type(Events) == "table" then
             if not ok then M._wzTickDead = true; log("tick error, work zone tick off for this session: " .. tostring(err)) end
         end)
     end
-    if Events.OnPostRender then
-        Events.OnPostRender.Add(function()
+    if Events.OnPostUIDraw then
+        Events.OnPostUIDraw.Add(function()
             if M._wzRenderDead or (not M.wzShow and M.wzSel == nil) then return end
             local ok, err = pcall(M.wzRender)
             if not ok then M._wzRenderDead = true; log("render error, zone outlines off for this session: " .. tostring(err)) end

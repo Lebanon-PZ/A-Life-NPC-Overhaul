@@ -453,8 +453,8 @@ if type(Events) == "table" then
             if not ok then M._caTickDead = true; log("tick error, alarm tick off for this session: " .. tostring(err)) end
         end)
     end
-    if Events.OnPostRender then
-        Events.OnPostRender.Add(function()
+    if Events.OnPostUIDraw then
+        Events.OnPostUIDraw.Add(function()
             if M._alRenderDead or not M.cpShow then return end
             local ok, err = pcall(M.alRender)
             if not ok then M._alRenderDead = true; log("render error, alarm drawing off for this session: " .. tostring(err)) end

@@ -19,6 +19,7 @@ M.popups = {}
 function M.worldToScreen(x, y, z, playerNum)
     playerNum = playerNum or 0
     local sx, sy = nil, nil
+    if type(ALifeView) == "table" and ALifeView.in3D() then return nil, nil end -- iso maths is wrong in Viewpoint 3D
     if type(isoToScreenX) == "function" and type(isoToScreenY) == "function" then
         pcall(function() sx, sy = isoToScreenX(playerNum, x, y, z), isoToScreenY(playerNum, x, y, z) end)
     end

@@ -1848,8 +1848,8 @@ if type(Events) == "table" then
             if not ok then M._cpTickDead = true; log("tick error, camp tick off for this session: " .. tostring(err)) end
         end)
     end
-    if Events.OnPostRender then
-        Events.OnPostRender.Add(function()
+    if Events.OnPostUIDraw then
+        Events.OnPostUIDraw.Add(function()
             if M._cpRenderDead or (not M.cpShow and M.cpSel == nil) then return end
             local ok, err = pcall(M.cpRender)
             if not ok then M._cpRenderDead = true; log("render error, camp markings off for this session: " .. tostring(err)) end

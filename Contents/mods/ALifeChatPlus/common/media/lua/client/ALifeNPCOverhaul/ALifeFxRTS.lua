@@ -18,6 +18,7 @@ local X = ALifeFxRTS
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 
 K.setting("rtsOn", true, "RTS orders: middle-drag to select your people, middle-click a spot to give an order")
+K.setting("rtsMouse", 1, "RTS orders: which mouse press drags/clicks (plain middle clashes with free-look mods)", { 1, 2, 3 }, { "Middle button", "Ctrl + middle button", "Alt + middle button" })
 K.setting("rtsOutline", true, "RTS orders: outline selected people (else only a mark on the floor)")
 K.setting("rtsMaxSel", 12, "RTS orders: most people selected at once", { 6, 12, 20 })
 K.setting("rtsMaxTiles", 60, "RTS orders: how far away a spot can be (tiles)", { 30, 60, 100 })
@@ -160,7 +161,25 @@ end
 
 -- the mouse: polled each frame (vanilla has no middle-button event; isMouseButtonDown(2) is the middle button)
 X.down = false
-local function middle() local d = false; pcall(function() d = isMouseButtonDown(2) == true end); return d end
+-- rtsMouse: 1 = plain middle button, 2 = Ctrl + middle, 3 = Alt + middle (plain middle is taken by free-look mods like Viewpoint).
+-- The modifier is only needed to START a drag; the drag then ends when the button comes up.
+local function middle()
+    local d = false
+    pcall(function() d = isMouseButtonDown(2) == true end)
+    if not d then return false end
+    if X.down then return true end
+    local mode = K.num("rtsMouse", 1)
+    if mode == 2 then
+        local c = false
+        pcall(function() c = isCtrlKeyDown() == true end)
+        return c
+    elseif mode == 3 then
+        local a = false
+        pcall(function() a = isAltKeyDown() == true end)
+        return a
+    end
+    return true
+end
 function X.step(layer, now)
     if not K.on("rtsOn") then if X.selN > 0 then X.clear() end; return end
     local p = you()

@@ -76,6 +76,7 @@ function K.approach(cur, target, dtMs, ms)
 end
 -- world -> screen (UI pixels) for player pn; nil when the game can't say
 function K.toScreen(x, y, z, pn)
+    if type(ALifeView) == "table" and ALifeView.in3D() then return nil end -- iso maths is wrong in Viewpoint 3D
     local ok, sx, sy, zoom = pcall(function()
         local zm = getCore():getZoom(pn or 0)
         local wx = IsoUtils.XToScreen(x, y, z, 0) - IsoCamera.getOffX()
@@ -185,10 +186,10 @@ function K.layer()
     if ALifeFxLayer == nil then
         ALifeFxLayer = ISPanel:derive("ALifeFxLayer")
         function ALifeFxLayer:prerender()
+            -- Lua width/height = screen size (painters read them); the Java hit box stays 1x1, see K.layer()
             local w, h = self.width, self.height
             pcall(function() w, h = getCore():getScreenWidth(), getCore():getScreenHeight() end)
-            if self.width ~= w then self:setWidth(w) end
-            if self.height ~= h then self:setHeight(h) end
+            self.width, self.height = w, h
             local now = nowMs()
             local dt = now - (self.lastMs or now)
             self.lastMs = now
@@ -206,13 +207,18 @@ function K.layer()
     end
     local w, h = 1920, 1080
     pcall(function() w, h = getCore():getScreenWidth(), getCore():getScreenHeight() end)
-    local o = ALifeFxLayer:new(0, 0, w, h)
+    -- Java hit box 1x1: vanilla asks "is the mouse over any UI?" (UIElement.isPointOver ignores setConsumeMouseEvents)
+    -- before dropping an inventory drag on the floor (ISInventoryPane) and before showing the move/pickup tooltip
+    -- (ISMoveableInfoWindow), so a screen-sized layer broke both. Draw calls are not clipped to the box (no stencil),
+    -- so painters still draw anywhere; they read o.width/o.height, set to the screen size below and in prerender.
+    local o = ALifeFxLayer:new(0, 0, 1, 1)
     o.background = false
     o:initialise()
     o:instantiate()
     pcall(function() o.javaObject:setConsumeMouseEvents(false) end)
     o:addToUIManager()
     pcall(function() o:backMost() end)
+    o.width, o.height = w, h
     K._layer = o
     return o
 end

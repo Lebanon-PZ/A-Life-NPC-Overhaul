@@ -2,6 +2,27 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 29 2026: TESTER FIXES (MekkaMach, Valkyrie, ThatFatCat). Harness-tested (old code fails, new passes), not played.
+  * Can't drag items from your inventory onto the floor; Pick up / Place shows no tooltip and Rotate does nothing.
+    Root cause (one bug): our fx layer (head glyphs, fight strip, edge arrows, RTS box) was a screen-sized UI element.
+    Vanilla asks "is the mouse over any UI?" before dropping a drag on the floor (ISInventoryPane) and before
+    showing the move/pickup tooltip (ISMoveableInfoWindow); UIElement.isPointOver ignores setConsumeMouseEvents,
+    so the layer always said yes. The Java hit box is now 1x1 (drawing is not clipped, painters still get the screen
+    size from layer.width / height). Same family as the right-click menu fix.
+  * RTS orders clash with free-look mods (Project Viewpoint uses the middle button). New setting rtsMouse: Middle
+    button (default) / Ctrl + middle / Alt + middle. The modifier is only needed to start a drag.
+  * Viewpoint 3D: world-anchored text (head glyphs, hover text, floating sign text, +/- popups, RTS names) used
+    the isometric maths and slid around the screen. They now hide while Viewpoint's 3D view is on (new
+    ALifeView.in3D, same check the Viewpoint companions use) instead of drawing in the wrong place. Real
+    placement over heads needs a Java projection (companion mod); not done.
+  * Zone / camp / alarm outlines flickered and changed strength (Montez). The game keeps a floor highlight only for
+    the UI frame it was added in (FBORenderAreaHighlights stamps it with UIManager.uiRenderTimeMS), and the UI
+    renders at its own rate. We added them on OnPostRender (every world frame): stale ones dropped, extra ones
+    stacked. Now added on OnPostUIDraw, once per UI render (WorkZones, Camp markings, Alarm; the RTS highlight
+    already ran inside the UI render).
+  * Not fixed, no logs yet: NPC look changes after you walk away / reload; a joined survivor missing from "Your
+    people" after sleeping. Need console.txt from the testers.
+
 - Nov 28 2026 (late): FIXES. Harness-tested (old code fails, new passes), not played.
   * Right-click world menu never opened: the Fancy UI screen layer (ALifeFx) inherited ISUIElement:onRightMouseUp,
     which returns nil, and Java UIElement.onRightMouseUp counts nil as consumed (setConsumeMouseEvents(false) does

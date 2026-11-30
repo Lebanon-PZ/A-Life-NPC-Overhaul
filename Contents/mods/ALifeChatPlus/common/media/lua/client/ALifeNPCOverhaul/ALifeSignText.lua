@@ -76,6 +76,7 @@ end
 
 -- world position -> screen pixels (UI space)
 local function toScreen(x, y, z, pn, player)
+    if type(ALifeView) == "table" and ALifeView.in3D() then return nil end -- iso maths is wrong in Viewpoint 3D
     -- world -> screen at zoom 1, minus the camera, then scaled by the current zoom so it tracks zooming
     local ok, sx, sy = pcall(function()
         local zoom = getCore():getZoom(pn)

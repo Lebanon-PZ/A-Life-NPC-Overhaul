@@ -243,6 +243,7 @@ end
 -- drawing
 ----------------------------------------------------------------------------------------------------------------
 local function toScreen(x, y, z, pn)
+    if type(ALifeView) == "table" and ALifeView.in3D() then return nil end -- iso maths is wrong in Viewpoint 3D
     local ok, sx, sy, zoom = pcall(function()
         local zm = getCore():getZoom(pn)
         local wx = IsoUtils.XToScreen(x, y, z, 0) - IsoCamera.getOffX()

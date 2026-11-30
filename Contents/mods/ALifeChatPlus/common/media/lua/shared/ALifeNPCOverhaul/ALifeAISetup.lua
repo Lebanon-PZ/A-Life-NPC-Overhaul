@@ -25,7 +25,8 @@ A.FILES = { status = "alifeai_status.txt", models = "alifeai_models.txt", job = 
 A.ACTIONS = { pull = "model", delete = "model", pick = "none", warm = "none", test = "none", restart = "none",
     doctor = "none", get_ollama = "none", autostart = "onoff", power = "onoff",
     voice_install = "none", voice_remove = "none", voice_sample = "none", -- pre-1.0: NPC voices (docs/PLAN-VOICE.md)
-    voice_install_hd = "none", voice_remove_hd = "none", voice_sample_hd = "none" } -- HD voices (docs/PLAN-VOICE-HD.md)
+    voice_install_hd = "none", voice_remove_hd = "none", voice_sample_hd = "none", -- HD voices (docs/PLAN-VOICE-HD.md)
+    stt_install = "none", stt_remove = "none" } -- pre-1.0 Linux: speech to text (faster-whisper) for the Linux helper
 -- settings (kept with the mod's settings; these are the defaults)
 A.DEFAULTS = {
     aiSetupTab = true,      -- the AI tab in the A-Life window
@@ -60,6 +61,9 @@ A.ADV = {
     { key = "hd_stream", default = "on", words = { "on", "off" }, voice = true },
     { key = "hd_chatter", default = "off", words = { "off", "on" }, voice = true },
     { key = "hd_emotion", default = "mild", words = { "flat", "mild", "strong" }, voice = true },
+    -- pre-1.0 (docs/PLAN-LINUX-P2.md): speech to text. whisper = on this PC (Windows: whisper.cpp; Linux: faster-whisper,
+    -- installed from the tab); player2 = the Player2 app listens and writes it down; off = typing only
+    { key = "stt", default = "whisper", words = { "whisper", "player2", "off" }, voice = true },
 }
 -- known-good models (same list as model.txt). gb = download size, vram = GB of video memory, speed 1 (slow) - 3 (fast)
 A.KNOWN = {
@@ -256,6 +260,10 @@ function A.state(player)
         s.power = st.power == "off" and "off" or "on" -- the AI switch (alifeai_off.flag): off = nothing is started
         s.bridgeErr = st.bridge_error and string.sub(st.bridge_error, 1, 160) or nil
         s.talkErr = st.talk_error and string.sub(st.talk_error, 1, 160) or nil
+        -- pre-1.0 Linux + Player2: which helper (os=linux: the Python one), speech to text, the talk key, the Player2 app
+        s.os = st.os == "linux" and "linux" or nil
+        s.stt, s.voice, s.ptt, s.player2, s.sttReady = st.stt, st.voice, st.ptt, st.player2, st.stt_ready == "yes"
+        s.voiceErr = st.voice_error and string.sub(st.voice_error, 1, 160) or nil
     end
     if job ~= nil and job.action then
         s.job = { id = job.id, action = job.action, arg = job.arg, state = job.state, progress = tonumber(job.progress) or 0,
@@ -372,7 +380,18 @@ A.PROVIDERS = {
     { name = "DeepSeek", url = "https://api.deepseek.com/v1", what = "Cheap and good at role-play." },
     { name = "Mistral", url = "https://api.mistral.ai/v1", what = "Mistral's own models." },
     { name = "LM Studio (this PC)", url = "http://127.0.0.1:1234/v1", what = "A local model in LM Studio. Any key works." },
+    -- pre-1.0: Player2 (player2.game), a free app that runs an AI for games on this PC. No key, no model to pick.
+    { name = "Player2 (free app)", url = "http://127.0.0.1:4315/v1", p2 = true,
+      what = "Free. Install the Player2 app from player2.game, sign in and leave it open while you play. No key, no model to pick: it chooses. It can also listen to you (speech to text)." },
 }
+A.P2_URL = "http://127.0.0.1:4315/v1"
+-- Player2's address on this PC (its port is 4315), or provider=player2 in the file
+function A.isP2(url, provider)
+    if provider == "player2" then return true end
+    if type(url) ~= "string" then return false end
+    local u = string.lower(url)
+    return string.match(u, "^https?://127%.0%.0%.1:4315") ~= nil or string.match(u, "^https?://localhost:4315") ~= nil
+end
 A.CLOUD_CAPS = { 30, 60, 100, 150, 300, 600, 1200 }
 function A.validUrl(u)
     return type(u) == "string" and #u >= 10 and #u <= 200 and string.match(u, "^https?://[%w%.%-_:%[%]]+[%w%./%-_:%%~]*$") ~= nil
@@ -395,18 +414,25 @@ function A.readCloud()
     local on = string.lower(tostring(kv.enabled or ""))
     return { exists = true, enabled = on == "true" or on == "yes" or on == "1" or on == "on", url = kv.url, model = kv.model,
         background = kv.background == "cloud" and "cloud" or "off", cap = tonumber(kv.max_per_hour) or 150,
-        hasKey = kv.key ~= nil and kv.key ~= "" }
+        hasKey = kv.key ~= nil and kv.key ~= "", p2 = A.isP2(kv.url, kv.provider) }
 end
 -- c = { enabled, url, key (empty = keep the saved one), model, background, cap } -> ok, why
 function A.writeCloud(c)
     if type(c) ~= "table" then return false, "bad" end
+    if c.provider ~= nil and c.provider ~= "player2" and c.provider ~= "openai" then c.provider = nil end
     local old = A.readKV(A.CLOUD_FILE) or {}
     c.key = A.cleanKey(c.key)
     local key =(type(c.key) == "string" and c.key ~= "") and c.key or old.key
+    -- Player2: no key, and the app picks the model (the bridges send none)
+    -- a new address decides by itself (switching away from Player2 must not keep provider=player2)
+    local newUrl = c.url ~= nil and c.url ~= ""
+    local p2 = A.isP2(newUrl and c.url or old.url, c.provider or ((not newUrl) and old.provider or nil))
+    if p2 and (c.model == nil or c.model == "") and (old.model == nil or old.model == "") then c.model = "player2" end
     if c.enabled then
-        if not A.validUrl(c.url) then return false, "url" end
-        if not A.validKey(key) then return false, "key" end
-        if not A.validCloudModel(c.model) then return false, "model" end
+        local url = (c.url ~= nil and c.url ~= "") and c.url or old.url
+        if not A.validUrl(url) then return false, "url" end
+        if not p2 and not A.validKey(key) then return false, "key" end
+        if not A.validCloudModel((c.model ~= nil and c.model ~= "") and c.model or old.model) then return false, "model" end
     end
     if c.url ~= nil and c.url ~= "" and not A.validUrl(c.url) then return false, "url" end
     if c.key ~= nil and c.key ~= "" and not A.validKey(c.key) then return false, "key" end
@@ -422,8 +448,9 @@ function A.writeCloud(c)
         "model=" .. tostring((c.model ~= nil and c.model ~= "") and c.model or (old.model or "")),
         "background=" .. ((c.background == "cloud") and "cloud" or "off"),
         "max_per_hour=" .. cap,
+        "provider=" .. (p2 and "player2" or "openai"),
     }
-    local known = { enabled = true, url = true, key = true, model = true, background = true, max_per_hour = true }
+    local known = { enabled = true, url = true, key = true, model = true, background = true, max_per_hour = true, provider = true }
     for k, v in pairs(old) do if not known[k] then lines[#lines + 1] = k .. "=" .. tostring(v) end end
     if not A.writeLines(A.CLOUD_FILE, lines) then return false, "write" end
     log("cloud AI " .. (c.enabled and "on" or "off") .. " (saved from the AI tab; key not logged)")
@@ -460,6 +487,21 @@ function A.voiceInstalled(s)
     return v == "on" or v == "waiting" or v == "off_installed"
 end
 
+-- pre-1.0 Linux: which helper this PC runs. The helper says os=linux; before it ever ran, the mod's folder tells
+-- (a Linux path starts with "/"; getModInfoByID(id):getDir() read in the decompiled 42.21 ChooseGameInfo.Mod).
+function A.isLinux(s)
+    s = s or A.last
+    if type(s) == "table" and s.os == "linux" then return true end
+    if A.osGuess == nil then
+        A.osGuess = "windows"
+        pcall(function()
+            local d = getModInfoByID("ALifeChatPlus"):getDir()
+            if type(d) == "string" and string.sub(d, 1, 1) == "/" then A.osGuess = "linux" end
+        end)
+    end
+    return A.osGuess == "linux"
+end
+
 -- the tab's two calls: always this PC's files (pre-1.0: no "aiSetupAsk" / "aiSetupDo" round trip to the server any more)
 function A.ask(player)
     A.last = A.state(player)
@@ -473,4 +515,4 @@ function A.act(player, args)
     if ok then A.ask(player) end
     return ok, why
 end
-log("ready v" .. A.VERSION .. ": AI tab logic, helper command channel (16 fixed actions), each player's own PC in MP, NPC voices")
+log("ready v" .. A.VERSION .. ": AI tab logic, helper command channel (18 fixed actions), each player's own PC in MP, NPC voices, Linux helper, Player2")

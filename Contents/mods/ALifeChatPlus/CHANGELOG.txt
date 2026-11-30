@@ -2,6 +2,28 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 29 2026 (2): LINUX AI + PLAYER2. Harness-tested (old code fails, new passes; Python tests against a fake
+  Ollama + fake Player2 app on Windows), not run on a real Linux PC, not played. docs/PLAN-LINUX-P2.md.
+  * Linux: a Python helper (bridge/alifeai_helper.py) does what the Windows PowerShell helper does: waits for the
+    game, starts Ollama (or skips it for a cloud AI / Player2), the AI bridge, the chat bridge and speech to text,
+    stops them when the game closes, answers the AI tab (same files, same fixed actions). One-time step: run
+    bridge/"Set up on Linux.sh" (autostart via ~/.config/autostart). Everything else from the AI tab: Get Ollama
+    (Ollama's own tarball into ~/.local/share/ALifeNPCOverhaul, no sudo), models, test reply, NPC voices, HD voices
+    (NVIDIA, needs PortAudio), speech to text, doctor check.
+  * The AI bridge has a Python twin (alifeai_bridge.py) that reads its prompts from alifeai_bridge.ps1, so both
+    always say the same thing.
+  * Speech to text on Linux: the GAME reads the talk key (no global key hook on Linux; helper says ptt=game) and
+    writes alifetalk_ptt.txt; alifeai_stt.py records the default mic (pw-record / parecord / arecord) and runs
+    faster-whisper on the CPU (AI tab > Speech to text > This PC, one download). Mouse4/5/middle are polled.
+  * Player2 (player2.game, asked for on the Workshop): AI tab > AI mode > Player2, or Pick a provider in the cloud
+    form. No key, no model (the app picks it). Both bridges send no model and a player2-game-key header; the
+    helper checks the app (GET /v1/health) and the tab says when it's closed. Speech to text can use it too
+    (Speech to text > Player2), Windows and Linux. API read from elefant-ai's own mods (chatclef, AIGods); not
+    tested against the real app.
+  * NPC voices on Linux play through pw-play / paplay / aplay when sounddevice (PortAudio) is missing.
+  * Not ported: automatic bug reports (Windows helper only), the GPU log. Player2's web login (no app) needs a
+    client id from player2.game's developer page: not done.
+
 - Nov 29 2026: TESTER FIXES (MekkaMach, Valkyrie, ThatFatCat). Harness-tested (old code fails, new passes), not played.
   * Can't drag items from your inventory onto the floor; Pick up / Place shows no tooltip and Rotate does nothing.
     Root cause (one bug): our fx layer (head glyphs, fight strip, edge arrows, RTS box) was a screen-sized UI element.

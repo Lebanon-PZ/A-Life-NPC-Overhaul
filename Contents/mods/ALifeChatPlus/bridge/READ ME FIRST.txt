@@ -31,3 +31,14 @@ Everything else here (.ps1, .py, .vbs) is the helper itself. Leave it alone.
 
 BUG REPORT
   In game: AI tab > Doctor check, then send Zomboid\Lua\alifeai_doctor.txt.
+
+LINUX
+  Set up on Linux.sh        Run once in a terminal:  bash "Set up on Linux.sh"
+                            Needs Python 3 (every desktop Linux has it). Starts the helper now and when you log
+                            in. Run it again to restart the helper. Then everything is set up in the game's AI tab:
+                            Ollama (into your own folder, no password), a model, Player2, a cloud AI, speech to
+                            text and NPC voices. The talk key works while the game window is in front.
+
+PLAYER2 (free, Windows and Linux)
+  Install the Player2 app (player2.game), sign in, leave it open. In game: AI tab > AI mode > Player2.
+  No key, no graphics card needed. Speech to text can use it too (AI tab > Speech to text > Player2).

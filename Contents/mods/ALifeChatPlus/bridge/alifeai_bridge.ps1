@@ -45,9 +45,12 @@ function Load-Cloud {
     $i = $l.IndexOf("="); $c[$l.Substring(0, $i).Trim().ToLower()] = $l.Substring($i + 1).Trim()
   }
   if (@("true","yes","1","on") -notcontains ([string]$c["enabled"]).ToLower()) { return $null }
-  if (-not $c["url"] -or -not $c["key"] -or -not $c["model"]) { return $null }
+  # pre-1.0: Player2 (the free player2.game app, port 4315): no key, no model (the app picks it)
+  $p2 = ([string]$c["provider"]).ToLower() -eq "player2" -or ([string]$c["url"]) -match '^https?://(127\.0\.0\.1|localhost):4315(/|$)'
+  if ($p2) { if (-not $c["url"]) { $c["url"] = "http://127.0.0.1:4315/v1" }; if (-not $c["model"]) { $c["model"] = "player2" } }
+  elseif (-not $c["url"] -or -not $c["key"] -or -not $c["model"]) { return $null }
   $cap = 150; try { $cap = [int]$c["max_per_hour"] } catch {}; if ($cap -lt 1) { $cap = 150 }
-  return @{ url = $c["url"].TrimEnd("/"); key = $c["key"]; model = $c["model"]; cap = $cap }
+  return @{ url = $c["url"].TrimEnd("/"); key = [string]$c["key"]; model = $c["model"]; cap = $cap; p2 = $p2 }
 }
 $script:Cloud = Load-Cloud
 # Windows PowerShell 5.1 may default to TLS 1.0; cloud providers need TLS 1.2+
@@ -72,8 +75,12 @@ function LLM([string]$json, [int]$timeout) {
   $msgs = @(); foreach ($m in $b.messages) { $msgs += @{ role = [string]$m.role; content = [string]$m.content } }
   $np = 80; try { $np = [int]$b.options.num_predict } catch {}
   $t = 0.7; try { $t = [double]$b.options.temperature } catch {}
-  $body = @{ model = $script:Cloud.model; messages = $msgs; max_tokens = [Math]::Max($np * 2, 120); temperature = $t } | ConvertTo-Json -Depth 6
-  $h = @{ Authorization = ("Bearer " + $script:Cloud.key); "X-Title" = "A-Life NPC Overhaul" }
+  $bo = @{ messages = $msgs; max_tokens = [Math]::Max($np * 2, 120); temperature = $t }
+  if (-not $script:Cloud.p2) { $bo.model = $script:Cloud.model }
+  $body = $bo | ConvertTo-Json -Depth 6
+  $h = @{}
+  if ($script:Cloud.key) { $h.Authorization = ("Bearer " + $script:Cloud.key) }
+  if ($script:Cloud.p2) { $h["player2-game-key"] = "alife-npc-overhaul" } else { $h["X-Title"] = "A-Life NPC Overhaul" }
   try {
     $r = Invoke-RestMethod -Uri ($script:Cloud.url + "/chat/completions") -Method Post -Headers $h -Body ($utf8.GetBytes($body)) -ContentType "application/json; charset=utf-8" -TimeoutSec $timeout
   } catch {

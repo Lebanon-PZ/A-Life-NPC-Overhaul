@@ -10,6 +10,11 @@ param(
   [string]$WDir = (Join-Path $env:USERPROFILE "Zomboid\alifeai_whisper")
 )
 $ErrorActionPreference = "Stop"
+# pre-1.0 (docs/PLAN-LINUX-P2.md): the AI tab's speech to text. player2 = the Player2 app (player2.game) listens and
+# writes it down: POST /v1/stt/start {"timeout":30} on the key, POST /v1/stt/stop -> {"text"} on release (read from
+# elefant-ai's own mods). No whisper.cpp download then.
+$Stt = "whisper"
+try { $sf0 = Join-Path $LuaDir "alifeai_setup.txt"; if (Test-Path -LiteralPath $sf0) { foreach ($l in (Get-Content -LiteralPath $sf0 -Encoding UTF8)) { if ($l -match '^\s*stt\s*=\s*(\S+)') { $Stt = $Matches[1].ToLower() } } } } catch {}
 # 0.5.1: the game's NPC language (Zomboid\Lua\alifeai_language.txt, written at game start). Not English: use the
 # multilingual model (small instead of small.en) and tell Whisper the language.
 $Lang = "en"
@@ -92,6 +97,36 @@ function Write-Atomic($path, [string]$text) {
 
 New-Item -ItemType Directory -Force -Path $WDir | Out-Null
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+if ($Stt -eq "player2") {
+  $p2 = "http://127.0.0.1:4315/v1"; $p2h = @{ "player2-game-key" = "alife-npc-overhaul" }
+  try { $null = Invoke-RestMethod ($p2 + "/health") -Headers $p2h -TimeoutSec 3 } catch { Write-Host "The Player2 app isn't running (127.0.0.1:4315). Open it, then the helper restarts this."; exit 1 }
+  $seq = [int]((Now-Ms) % 1000000)
+  Write-Host "A-Life voice | Player2 listens | hold $KeyLabel, speak, let go."
+  $lastBeat = 0
+  while ($true) {
+    $t = Now-Ms
+    if ($t - $lastBeat -gt 2000) { Write-Atomic (Join-Path $LuaDir "alifeai_voice_alive.txt") "$t`n"; $lastBeat = $t }
+    if (-not (Down)) { Start-Sleep -Milliseconds 25; continue }
+    $started = Now-Ms
+    try { $null = Invoke-RestMethod ($p2 + "/stt/start") -Method Post -Headers $p2h -ContentType "application/json" -Body '{"timeout":30}' -TimeoutSec 10 }
+    catch { Write-Host "  (Player2 won't listen: $($_.Exception.Message))"; while (Down) { Start-Sleep -Milliseconds 50 }; continue }
+    while (Down) {
+      Start-Sleep -Milliseconds 25
+      if ((Now-Ms) - $lastBeat -gt 2000) { $lastBeat = Now-Ms; Write-Atomic (Join-Path $LuaDir "alifeai_voice_alive.txt") "$lastBeat`n" }
+    }
+    Start-Sleep -Milliseconds 250
+    $held = (Now-Ms) - $started
+    $text = ""
+    try { $r = Invoke-RestMethod ($p2 + "/stt/stop") -Method Post -Headers $p2h -ContentType "application/json" -Body '{}' -TimeoutSec 40; $text = [string]$r.text }
+    catch { Write-Host "  (Player2 speech to text failed: $($_.Exception.Message))"; continue }
+    if ($held -lt 1000) { continue }
+    $text = ($text -replace '\[[^\]]*\]', '' -replace '\([^)]*\)', '' -replace '[^\x20-\x7E]', '' -replace '\s+', ' ').Trim()
+    if ($text.Length -lt 2) { Write-Host "  (didn't catch that)"; continue }
+    $seq++
+    Write-Atomic (Join-Path $LuaDir "alifeai_say.txt") ("seq=" + $seq + "`ntext=" + $text + "`n")
+    Write-Host ("you (Player2): " + $text)
+  }
+}
 function Find-Exe {
   $cli = Get-ChildItem -Path $WDir -Recurse -Filter "whisper-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($cli -ne $null) { return $cli }

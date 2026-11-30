@@ -2616,8 +2616,16 @@ def load_cloud(lua_dir):
                 cfg[k.strip().lower()] = v.strip()
     except OSError:
         return {}
-    if cfg.get("enabled", "false").lower() not in ("true", "yes", "1", "on") or not cfg.get("key") or not cfg.get("url") \
-            or not cfg.get("model"):
+    # pre-1.0: Player2 (the free player2.game app on this PC, port 4315): no key, no model (the app picks it)
+    p2 = cfg.get("provider", "").lower() == "player2" or re.match(r"^https?://(127\.0\.0\.1|localhost):4315(/|$)",
+                                                                   cfg.get("url", "").lower()) is not None
+    if p2:
+        cfg.setdefault("url", "http://127.0.0.1:4315/v1")
+        cfg["url"] = cfg["url"] or "http://127.0.0.1:4315/v1"
+        cfg["model"] = cfg.get("model") or "player2"
+        cfg["key"] = cfg.get("key") or ""
+    if cfg.get("enabled", "false").lower() not in ("true", "yes", "1", "on") or (not cfg.get("key") and not p2) \
+            or not cfg.get("url") or not cfg.get("model"):
         return {}
     try:
         cap = int(cfg.get("max_per_hour", "150"))
@@ -2625,7 +2633,7 @@ def load_cloud(lua_dir):
         cap = 150
     return {"url": cfg["url"].rstrip("/"), "key": cfg["key"], "model": cfg["model"],
             "background": cfg.get("background", "off").lower(), "max_per_hour": max(1, cap),
-            "profile": cfg.get("profile", "full").lower()}
+            "profile": cfg.get("profile", "full").lower(), "player2": p2}
 
 
 class CloudLLM(Ollama):
@@ -2691,6 +2699,8 @@ class CloudLLM(Ollama):
                "temperature": float(o.get("temperature", getattr(self.a, "temperature", 0.7))),
                "top_p": float(o.get("top_p", 0.9)),
                "max_tokens": max(int(o.get("num_predict", getattr(self.a, "num_predict", 80))) * 2, 120)}
+        if self.c.get("player2"):
+            out.pop("model", None)  # the Player2 app picks its own model (its own mods send none)
         fmt = body.get("format")
         if fmt is not None and self.rf_level == 2 and isinstance(fmt, dict):
             out["response_format"] = {"type": "json_schema", "json_schema": {"name": "reply", "schema": fmt, "strict": False}}
@@ -2703,9 +2713,14 @@ class CloudLLM(Ollama):
         u = urllib.parse.urlsplit(self.c["url"] + "/chat/completions")
         data = json.dumps(body).encode("utf-8")
         box = {"text": None, "err": None, "code": None, "conn": None}
-        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + self.c["key"],
-                   "HTTP-Referer": "https://steamcommunity.com/sharedfiles/filedetails/?id=3827364142",
-                   "X-Title": "A-Life NPC Overhaul"}
+        headers = {"Content-Type": "application/json"}
+        if self.c["key"]:
+            headers["Authorization"] = "Bearer " + self.c["key"]
+        if self.c.get("player2"):
+            headers["player2-game-key"] = "alife-npc-overhaul"  # read from elefant-ai's own mods; unverified if checked
+        else:
+            headers["HTTP-Referer"] = "https://steamcommunity.com/sharedfiles/filedetails/?id=3827364142"
+            headers["X-Title"] = "A-Life NPC Overhaul"
 
         def work():
             conn = None
@@ -2751,7 +2766,7 @@ class CloudLLM(Ollama):
         if code is not None and code >= 400:
             return ("http", code, err)
         if err is not None:
-            self.set_state("unreachable", str(err)[:120])
+            self.set_state("p2down" if self.c.get("player2") else "unreachable", str(err)[:120])
             raise OllamaBusy(f"cloud AI unreachable: {err}")
         return box["text"]
 
@@ -2777,7 +2792,9 @@ class CloudLLM(Ollama):
                     log(f"  cloud model refused response_format; trying {'json_object' if self.rf_level == 1 else 'plain text'}")
                     ob = self._body(body)
                     continue
-                if code in (401, 403):
+                if code in (401, 403) and self.c.get("player2"):
+                    self.set_state("p2auth", "Player2 refused: sign in to the app")
+                elif code in (401, 403):
                     self.set_state("badkey", "the key was rejected")
                 elif code == 402:
                     self.set_state("credits", "out of credits")
@@ -3661,6 +3678,25 @@ class GameWatch:
 
     def running(self):
         import subprocess
+        if os.path.isdir("/proc/self"):
+            # pre-1.0 Linux: whole command lines (a java-launched game shows as "java"); our own processes are
+            # skipped (their arguments hold the Zomboid folder). Same test as alifeai_helper.py.
+            try:
+                for d in os.listdir("/proc"):
+                    if not d.isdigit() or int(d) == os.getpid():
+                        continue
+                    try:
+                        with open("/proc/%s/cmdline" % d, "rb") as f:
+                            c = f.read().replace(b"\0", b" ").decode("utf-8", "replace").lower()
+                    except OSError:
+                        continue
+                    if re.search(r"alifeai_|alifetalk_", c):
+                        continue
+                    if re.search(r"projectzomboid(64|32)?\b|projectzomboid\.jar|zombie\.gamestates", c):
+                        return True
+                return False
+            except OSError:
+                pass
         try:
             if os.name == "nt":
                 out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=10,

@@ -164,7 +164,22 @@ function CloudOn {
   if (-not (Test-Path $f)) { return $false }
   $c = @{}
   foreach ($line in (Get-Content $f -Encoding UTF8)) { if ($line -match '^\s*([A-Za-z_]+)\s*=\s*(.*?)\s*$') { $c[$matches[1].ToLower()] = $matches[2] } }
-  return ((@("true","yes","1","on") -contains ([string]$c["enabled"]).ToLower()) -and $c["url"] -and $c["key"] -and $c["model"])
+  # pre-1.0: Player2 (the free player2.game app on this PC, port 4315) needs no key and no model
+  $p2 = ([string]$c["provider"]).ToLower() -eq "player2" -or ([string]$c["url"]) -match '^https?://(127\.0\.0\.1|localhost):4315(/|$)'
+  return ((@("true","yes","1","on") -contains ([string]$c["enabled"]).ToLower()) -and ($p2 -or ($c["url"] -and $c["key"] -and $c["model"])))
+}
+function P2Cloud {
+  $f = Join-Path $script:lua "alifeai_cloud.txt"
+  if (-not (Test-Path $f)) { return $false }
+  foreach ($line in (Get-Content $f -Encoding UTF8)) {
+    if ($line -match '^\s*provider\s*=\s*player2\s*$') { return $true }
+    if ($line -match '^\s*url\s*=\s*https?://(127\.0\.0\.1|localhost):4315(/|\s*$)') { return $true }
+  }
+  return $false
+}
+# the Player2 app answers GET /v1/health with client_version (read from elefant-ai's own mods)
+function P2Up {
+  try { $r = Invoke-RestMethod "http://127.0.0.1:4315/v1/health" -Headers @{ "player2-game-key" = "alife-npc-overhaul" } -TimeoutSec 2; return ($r.client_version -ne $null) } catch { return $false }
 }
 function CloudState($st) {
   $f = Join-Path $script:lua "alifeai_cloud_status.txt"
@@ -441,7 +456,8 @@ while ($true) {
   $st = [ordered]@{ power = "on" }
   # Ollama (skipped entirely when the cloud AI is set up)
   $cloud = CloudOn
-  if ($cloud) { $st.ollama = "cloud"; $st.model = "ok"; CloudState $st }
+  if ($cloud) { $st.ollama = "cloud"; $st.model = "ok"; CloudState $st
+    if (P2Cloud) { if (P2Up) { $st.player2 = "ok" } else { $st.player2 = "down"; $st.cloud = "p2down" } } }
   $tags = $null
   if (-not $cloud) {
   try { $tags = Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -TimeoutSec 2 } catch {}
@@ -559,8 +575,20 @@ while ($true) {
       } else { $st.talk = "failed"; $st.talk_error = LastLine ($talkLog + ".err") }
     } else { $st.talk = "ok" }
   }
-  # voice
-  if ($voice -eq $null -or $voice.HasExited) {
+  # voice (pre-1.0: AI tab stt = whisper / player2 / off; whisper.ps1 reads it and does both)
+  $stt = SetupSetting "stt"; if (@("whisper", "player2", "off") -notcontains $stt) { $stt = "whisper" }
+  $st.stt = $stt
+  if ($stt -eq "player2" -and -not $st.player2) { $st.player2 = if (P2Up) { "ok" } else { "down" } }
+  if ($script:sttRun -and $script:sttRun -ne $stt -and $voice -ne $null -and -not $voice.HasExited) {
+    try { Stop-Process -Id $voice.Id -Force } catch {}; Get-Process whisper-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $voice = $null; $voiceFails = 0
+  }
+  $script:sttRun = $stt
+  if ($stt -eq "off") {
+    if ($voice -ne $null -and -not $voice.HasExited) { try { Stop-Process -Id $voice.Id -Force } catch {}; Get-Process whisper-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+    $voice = $null; $st.voice = "off"
+  }
+  elseif ($voice -eq $null -or $voice.HasExited) {
     if ($voice -ne $null) { $voiceFails++ }
     if ($voiceFails -lt 3) { $voice = Launch "alifeai_whisper.ps1" $voiceLog ""; $st.voice = "starting" }
     else { $st.voice = "failed"; $st.voice_error = LastLine $voiceLog }

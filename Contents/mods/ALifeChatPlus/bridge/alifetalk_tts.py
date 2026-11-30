@@ -34,6 +34,22 @@ def default_voice_dir():
     return os.path.join(base, "ALifeNPCOverhaul", "voice")
 
 
+def play_wav_cli(b):
+    """Linux: play WAV bytes through the desktop's own player (PipeWire, PulseAudio or ALSA), blocking. True if played."""
+    import shutil
+    import subprocess
+    for cmd in (["pw-play", "-"], ["paplay"], ["aplay", "-q", "-"]):
+        if shutil.which(cmd[0]) is None:
+            continue
+        try:
+            r = subprocess.run(cmd, input=b, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            if r.returncode == 0:
+                return True
+        except Exception:  # noqa
+            continue
+    return False
+
+
 def _h(s):
     return int(hashlib.sha1(str(s).encode("utf-8")).hexdigest()[:8], 16)
 
@@ -291,12 +307,17 @@ class Speaker:
             return
         except ImportError:
             pass
-        try:
-            import sounddevice as sd
-            sd.play(x, self.sr)
-            sd.wait()
-        except Exception as e:
-            self.log(f"voice: playback failed: {e}")
+        if getattr(self, "_no_sd", False) is False:
+            try:
+                import sounddevice as sd
+                sd.play(x, self.sr)
+                sd.wait()
+                return
+            except Exception as e:  # Linux without PortAudio (libportaudio2): the desktop's own player instead
+                self._no_sd = True
+                self.log(f"voice: sounddevice unavailable ({e}); using the system player")
+        if not play_wav_cli(self.wav_bytes(x)):
+            self.log("voice: playback failed: no pw-play, paplay or aplay on this PC")
 
     def _play_loop(self):
         np = self.np

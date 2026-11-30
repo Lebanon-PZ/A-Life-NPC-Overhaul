@@ -36,6 +36,8 @@ local function one(x)
     return A.intStr(math.floor(n / 10)) .. "." .. string.char(48 + n % 10)
 end
 local function secs(ms) return one((tonumber(ms) or 0) / 1000) end
+-- pre-1.0 Linux (docs/PLAN-LINUX-P2.md): this PC runs the Python helper -> Linux words (no .cmd, no Windows)
+local function lx() return fn(A, "isLinux") and A.isLinux() or false end
 local function short(name)
     local k = A.knownOf(name)
     return (k and k.short) or tostring(name or "?")
@@ -88,8 +90,9 @@ function K.bridgeDir()
     pcall(function() d = getModInfoByID("ALifeChatPlus"):getDir() end)
     if type(d) == "string" and d ~= "" then
         d = string.gsub(d, "[/\\]+$", "")
-        return d .. "\\bridge", true
+        return d .. (lx() and "/bridge" or "\\bridge"), true
     end
+    if lx() then return "~/.steam/steam/steamapps/workshop/content/108600/3827364142/mods/ALifeChatPlus/bridge", false end
     return "Steam\\steamapps\\workshop\\content\\108600\\3827364142\\mods\\ALifeChatPlus\\bridge", false
 end
 -- 0.8.12: open that folder in Windows Explorer. Vanilla showFolderInDesktop (LuaManager.GlobalObject, 42.21): it only
@@ -100,7 +103,8 @@ function K.openFolder()
     local ok = false
     if real and type(showFolderInDesktop) == "function" then ok = pcall(showFolderInDesktop, dir) end
     if ok then
-        if fn(M, "momToast") then pcall(M.momToast, tr("FolderOpened", "Opened the AI folder. First time: double-click Setup.cmd. Already set up: Restart AI helper.cmd.")) end
+        if fn(M, "momToast") then pcall(M.momToast, lx() and tr("FolderOpenedLinux", "Opened the AI folder. Run \"Set up on Linux.sh\" once: in a terminal type bash and a space, drag the file in, press Enter.")
+            or tr("FolderOpened", "Opened the AI folder. First time: double-click Setup.cmd. Already set up: Restart AI helper.cmd.")) end
         ALifeHealth.note(TAG, "opened " .. dir)
         return true
     end
@@ -164,14 +168,20 @@ function K.stepText(step, s)
     local id = step.id
     if id == "helper" then
         if st == "ok" then
-            local auto = s.autostart == "on" and tr("AutoOn", "It starts with Windows.") or (s.autostart == "off" and tr("AutoOff", "It does NOT start with Windows: after a restart you run it by hand.") or "")
+            local auto = s.autostart == "on" and (lx() and tr("AutoOnLinux", "It starts with your desktop.") or tr("AutoOn", "It starts with Windows."))
+                or (s.autostart == "off" and (lx() and tr("AutoOffLinux", "It does NOT start with your desktop: after a restart run \"Set up on Linux.sh\" again.")
+                or tr("AutoOff", "It does NOT start with Windows: after a restart you run it by hand.")) or "")
             return tr("HelperOk", "Running{1}.", s.helperVer and (" (v" .. esc(s.helperVer) .. ")") or "") .. " " .. auto
         end
+        if lx() then return tr("HelperDownLinux", "Not running. Open the mod's bridge folder and run \"Set up on Linux.sh\" once (in a terminal: bash \"Set up on Linux.sh\"). After that it starts with your desktop. Hover \"Start the helper\" for why the game can't do it.") end
         return tr("HelperDown", "Not running. Open the mod's bridge folder and run \"Restart AI helper.cmd\" (first time: \"Setup.cmd\"). After that it starts with Windows. Hover \"Start the helper\" for why the game can't do it.")
     elseif id == "ollama" then
         if st == "ok" then return tr("OllamaOk", "Installed and running.") end
         if st == "skip" then return tr("OllamaCloud", "You use a cloud AI. No Ollama needed.") end
-        if why == "installing" then return tr("OllamaInstalling", "Installing... If Windows asks, click Yes. {1}", esc(job and job.msg or "")) end
+        if why == "installing" then
+            if lx() then return tr("OllamaInstallingLinux", "Installing into your own folder (no password needed)... {1} {2}", esc(job and job.msg or ""), jobLine(job)) end
+            return tr("OllamaInstalling", "Installing... If Windows asks, click Yes. {1}", esc(job and job.msg or ""))
+        end
         if why == "starting" then return tr("OllamaStarting", "Starting Ollama...") end
         if st == "wait" then return tr("WaitHelper", "Waiting for step 1.") end
         local failed = job and job.action == "get_ollama" and job.state == "failed"
@@ -179,6 +189,7 @@ function K.stepText(step, s)
     elseif id == "model" then
         local name = esc(short(s and s.modelName))
         if st == "ok" then return tr("ModelOk", "Using {1}. Press \"Pick model\" to change.", name) end
+        if st == "skip" and A.readCloud().p2 then return tr("ModelP2", "The Player2 app picks the model.") end
         if st == "skip" then return tr("ModelCloud", "Your cloud AI picks the model (Zomboid\\Lua\\alifeai_cloud.txt).") end
         if why == "pulling" then return tr("ModelPulling", "Downloading {1}: {2}", esc(short(job.arg)), jobLine(job)) end
         if why == "downloading" then return tr("ModelDownloading", "Downloading {1} (a few minutes)...", name) end
@@ -278,6 +289,7 @@ function K.text()
         end
     end
     if s.helper == "up" then out[#out + 1] = K.voiceText(s) end -- pre-1.0: NPC voices
+    if s.helper == "up" and M.settings.voice ~= false then out[#out + 1] = K.sttText(s) end -- pre-1.0: speech to text
     out[#out + 1] = " <LINE> " .. GOLD .. tr("GameTitle", "IN THIS GAME") .. TXT .. "  " .. GREY .. tr("GameTag", "(kept with this world; beats the sandbox page)") .. TXT .. " <LINE> "
     out[#out + 1] = tr("GameWait", "They wait for the AI {1} s, then answer with A-Life's own line.", K.waitSec()) .. " <LINE> "
     out[#out + 1] = tr("GameLang", "They speak: {1}.", esc(K.langName())) .. "  " .. tr("GameVoice", "Voice (talk out loud, NPC voices): {1}.", M.settings.voice == false and tr("Off", "off") or tr("On", "on")) .. " <LINE> "
@@ -379,6 +391,21 @@ function K.voiceJob(s)
     if job and type(job.action) == "string" and string.sub(job.action, 1, 6) == "voice_" then return job end -- standard + HD voice jobs
     return nil
 end
+function K.sttText(s)
+    local out = " <LINE> " .. GOLD .. tr("SttTitle", "SPEECH TO TEXT") .. TXT .. " <LINE> "
+    local job = s.job
+    if job and job.action == "stt_install" then
+        if job.state == "running" then return out .. YELLOW .. tr("SttInstalling", "Downloading: {1} {2}", esc(job.msg or ""), jobLine(job)) .. TXT .. " <LINE> " end
+        if job.state == "failed" then out = out .. RED .. esc(job.msg or "") .. TXT .. " <LINE> " end
+    end
+    local v = K.advValue("stt")
+    if v == "off" then return out .. tr("SttOffText", "Off: typing only.") .. " <LINE> " end
+    if s.voice == "failed" then return out .. RED .. tr("SttFailed", "Not working: {1}", esc(s.voiceErr or "")) .. TXT .. " <LINE> " end
+    if s.stt == "missing" then return out .. YELLOW .. tr("SttMissingText", "Not downloaded yet. Speech to text > This PC (Whisper).") .. TXT .. " <LINE> " end
+    if v == "player2" and s.player2 == "down" then return out .. YELLOW .. tr("SttP2Down", "Player2 picked, but the app isn't running. Open it and sign in.") .. TXT .. " <LINE> " end
+    local key = tostring(K.advValue("ptt"))
+    return out .. tr("SttOn", "Hold {1}, talk, let go.", tr("Word_" .. key, key)) .. (v == "player2" and (" " .. GREY .. tr("SttByP2", "(Player2 listens)") .. TXT) or "") .. " <LINE> "
+end
 function K.voiceWord(s)
     local job = K.voiceJob(s)
     if job and job.state == "running" and job.action == "voice_install" then return tr("VoiceSettingUp", "setting up {1}%", math.floor(job.progress or 0)) end
@@ -403,6 +430,41 @@ function K.voiceText(s)
     return out .. tr("VoiceOff", "Off. Press NPC voices to turn them on (one download, about 150 MB).") .. " <LINE> "
 end
 function K.voiceSet(key, value) A.voiceSet(playerOf(), key, value) end
+-- pre-1.0 (docs/PLAN-LINUX-P2.md): speech to text: whisper (this PC) / player2 (the app) / off
+function K.sttWord(s)
+    local v = K.advValue("stt")
+    if v == "off" then return tr("Off", "off") end
+    if v == "player2" then return "Player2" end
+    if type(s) == "table" and s.stt == "missing" then return tr("SttMissing", "not downloaded") end
+    return tr("SttWhisper", "this PC")
+end
+function K.sttMenu(cm)
+    local s = A.last or {}
+    local job = s.job
+    local busy = job ~= nil and job.state == "running"
+    local cur = K.advValue("stt")
+    local function mark(v) return v == cur and " *" or "" end
+    local linuxMissing = lx() and not s.sttReady
+    local o = cm:addOption(tr("SttPc", "This PC (Whisper)") .. (linuxMissing and (" - " .. tr("SttDl", "download")) or "") .. mark("whisper"), nil, function()
+        K.voiceSet("stt", "whisper")
+        if lx() and not s.sttReady then K.send("stt_install") end
+    end)
+    tip(o, lx() and tr("TipSttPcLinux", "Whisper on your CPU, offline: nothing leaves your PC. One download (about 400 MB) into your own folder. Records the default microphone (PipeWire, PulseAudio or ALSA).")
+        or tr("TipSttPc", "Whisper on your PC, offline: nothing leaves your PC. Uses your graphics card when it can."))
+    if busy and linuxMissing then o.notAvailable = true end
+    tip(cm:addOption("Player2" .. mark("player2"), nil, function() K.voiceSet("stt", "player2") end),
+        tr("TipSttP2", "The free Player2 app (player2.game) listens and writes it down. It must be open and signed in. No download here."))
+    tip(cm:addOption(tr("Off", "off") .. mark("off"), nil, function() K.voiceSet("stt", "off") end),
+        tr("TipSttOff", "Typing only. Nothing listens."))
+    if lx() and s.sttReady then
+        local r = cm:addOption(tr("SttRemove", "Remove the speech files"), nil, function() K.voiceSet("stt", "off"); K.send("stt_remove") end)
+        tip(r, tr("TipSttRemove", "Deletes the Whisper download from your PC (about 400 MB). Player2 still works."))
+        if busy then r.notAvailable = true end
+    end
+    if job and (job.action == "stt_install" or job.action == "stt_remove") and job.state == "failed" then
+        tip(cm:addOption(tr("VoiceRetry", "Retry"), nil, function() K.send(job.action) end), esc(job.msg or ""))
+    end
+end
 -- HD voices line under the NPC voices title (only when HD is picked or installed: no nagging otherwise)
 function K.hdText(s)
     local h = s.hdVoice or "off"
@@ -553,6 +615,16 @@ function K.voiceMenu(cm)
 end
 
 function K.helperHelp(copied)
+    if lx() then
+        local text = " <SIZE:medium> " .. tr("HelpHelperT", "Start the AI helper") .. " <LINE> <SIZE:small> "
+            .. (copied and (tr("CopiedLinux", "Couldn't open the folder for you, so its path is on your clipboard.") .. " <LINE> <LINE> ") or "")
+            .. tr("HelpHelperLinux", "The game isn't allowed to start programs on your PC (that keeps you safe from mods). The AI helper is a small Python program from this mod that starts the AI when the game opens and stops it when the game closes. <LINE> <LINE> 1. Open a terminal. <LINE> 2. Type bash and a space, drag \"Set up on Linux.sh\" from this folder into the terminal, press Enter: <LINE> {1} <LINE> It needs Python 3 (every desktop Linux has it) and makes the helper start with your desktop. <LINE> <LINE> Then come back here. Step 1 turns green within a few seconds. Everything else (Ollama, a model, Player2, a cloud AI, speech to text, NPC voices) is set up from this tab.", esc(K.bridgeDir()))
+        local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+        local w, h = math.min(620, sw - 40), math.min(360, sh - 40)
+        local modal = ISModalRichText:new((sw - w) / 2, (sh - h) / 2, w, h, text, false)
+        modal:initialise(); modal:addToUIManager()
+        return
+    end
     local text = " <SIZE:medium> " .. tr("HelpHelperT", "Start the AI helper") .. " <LINE> <SIZE:small> "
         .. (copied and (tr("Copied", "Couldn't open the folder for you, so its path is on your clipboard: Windows key + E, click the address bar, Ctrl+V, Enter.") .. " <LINE> <LINE> ") or "")
         .. tr("HelpHelper", "The game isn't allowed to start programs on your PC (that keeps you safe from mods). The AI helper is a small program from this mod that starts the AI when the game opens and stops it when the game closes. <LINE> <LINE> 1. Open this folder: <LINE> {1} <LINE> 2. First time: double-click Setup.cmd. It installs what's missing and makes the helper start with Windows. <LINE> 3. Already set up: double-click \"Restart AI helper.cmd\". <LINE> <LINE> Then come back here. Step 1 turns green within a few seconds.", esc(K.bridgeDir()))
@@ -584,7 +656,8 @@ function K.actions(menuAt)
     local list = {}
     local function add(a) list[#list + 1] = a end
     add({ label = tr("BtnFolder", "Open the AI folder"), accent = not up,
-        tip = tr("TipFolder", "Opens the mod's bridge folder in Windows Explorer: Setup.cmd (first time), Restart AI helper.cmd, Set up cloud AI.cmd. The game can't run them for you (safety rule), but it can take you there."),
+        tip = lx() and tr("TipFolderLinux", "Opens the mod's bridge folder: \"Set up on Linux.sh\" (first time, or to restart the helper). The game can't run it for you (safety rule), but it can take you there.")
+            or tr("TipFolder", "Opens the mod's bridge folder in Windows Explorer: Setup.cmd (first time), Restart AI helper.cmd, Set up cloud AI.cmd. The game can't run them for you (safety rule), but it can take you there."),
         fn = function() K.openFolder() end })
     if not up then
         add({ label = tr("BtnHelper", "Start the helper"), accent = true,
@@ -593,9 +666,9 @@ function K.actions(menuAt)
     end
     if up then
         local mode = K.mode(s)
-        local name = mode == "cloud" and tr("ModeCloud", "Cloud") or (mode == "off" and tr("ModeOff", "Off") or tr("ModeLocal", "Local"))
+        local name = mode == "cloud" and (A.readCloud().p2 and "Player2" or tr("ModeCloud", "Cloud")) or (mode == "off" and tr("ModeOff", "Off") or tr("ModeLocal", "Local"))
         add({ label = tr("BtnMode", "AI mode: {1}", name), accent = mode == "off",
-            tip = tr("TipMode", "Local: the AI runs on your PC (Ollama). Cloud: an online AI you pay for with your own key. Off: nothing is started or asked, even after a restart; people use A-Life's own lines. Switching restarts the AI."),
+            tip = tr("TipMode2", "Local: the AI runs on your PC (Ollama). Player2: a free app that runs the AI for you. Cloud: an online AI you pay for with your own key. Off: nothing is started or asked, even after a restart; people use A-Life's own lines. Switching restarts the AI."),
             fn = function(win, btn) K.modeMenu(menuAt(win, btn)) end })
     end
     if bugSend then add(bugSend) end
@@ -603,7 +676,8 @@ function K.actions(menuAt)
     if s.power == "off" then return list end
     if up and steps.ollama.state == "bad" then
         add({ label = tr("BtnGetOllama", "Get Ollama"), accent = true,
-            tip = tr("TipGetOllama", "The helper downloads Ollama (the free program that runs the AI on your PC) with Windows' own installer. Windows asks once: click Yes. About 1 GB. No winget on your PC: your browser opens the download page."),
+            tip = lx() and tr("TipGetOllamaLinux", "The helper downloads Ollama (the free program that runs the AI on your PC) from ollama.com into your own folder: no password, nothing system-wide. About 1.5 GB. Already have Ollama (your distro's package or its install script)? The helper finds it.")
+                or tr("TipGetOllama", "The helper downloads Ollama (the free program that runs the AI on your PC) with Windows' own installer. Windows asks once: click Yes. About 1 GB. No winget on your PC: your browser opens the download page."),
             fn = function() K.send("get_ollama") end })
     end
     if up and not cloud and s.ollama == "ok" then
@@ -618,8 +692,9 @@ function K.actions(menuAt)
     end
     if up and (s.autostart == "on" or s.autostart == "off") then
         local on = s.autostart == "on"
-        add({ label = on and tr("BtnAutoOn", "Starts with Windows: on") or tr("BtnAutoOff", "Starts with Windows: off"),
-            tip = tr("TipAuto", "On: the helper starts quietly when Windows starts and waits for the game (it uses almost nothing until the game opens). Off: run \"Restart AI helper.cmd\" yourself before playing. Click to switch."),
+        add({ label = lx() and (on and tr("BtnAutoOnLinux", "Starts with desktop: on") or tr("BtnAutoOffLinux", "Starts with desktop: off"))
+                or (on and tr("BtnAutoOn", "Starts with Windows: on") or tr("BtnAutoOff", "Starts with Windows: off")),
+            tip = lx() and tr("TipAutoLinux", "On: the helper starts quietly when you log in (~/.config/autostart) and waits for the game. Off: run \"Set up on Linux.sh\" yourself before playing. Click to switch.") or tr("TipAuto", "On: the helper starts quietly when Windows starts and waits for the game (it uses almost nothing until the game opens). Off: run \"Restart AI helper.cmd\" yourself before playing. Click to switch."),
             fn = function() K.send("autostart", on and "off" or "on") end })
     end
     if up then -- pre-1.0: NPC voices
@@ -628,8 +703,12 @@ function K.actions(menuAt)
             fn = function(win, btn) K.voiceMenu(menuAt(win, btn)) end })
     end
     if up and M.settings.voice ~= false then
+        add({ label = tr("BtnStt", "Speech to text: {1}", K.sttWord(s)), accent = s.stt == "missing",
+            tip = tr("TipStt", "Hold your talk key, say it out loud, let go: it's written down and said to the nearest person, like typing. This PC: Whisper, offline (Linux: one download, about 400 MB). Player2: the free Player2 app listens instead (it must be open). Off: typing only. Click to pick."),
+            fn = function(win, btn) K.sttMenu(menuAt(win, btn)) end })
         add({ label = tr("BtnPtt", "Talk key: {1}", tr("Word_" .. tostring(K.advValue("ptt")), tostring(K.advValue("ptt")))),
-            tip = ADV_TEXT.ptt[2] .. " <LINE> " .. tr("AdvRestart", "Restarts the AI."),
+            tip = (lx() and tr("PttLinux", "Hold this key while the game window is in front, say it out loud, let go: they hear you. Pick a key you don't type with.")
+                or ADV_TEXT.ptt[2]) .. " <LINE> " .. tr("AdvRestart", "Restarts the AI."),
             fn = function(win, btn) K.advMenu(menuAt(win, btn), "ptt") end })
     end
     add({ label = tr("BtnWait", "AI wait: {1} s", K.waitSec()),
@@ -723,7 +802,8 @@ function K.providerName(url)
 end
 local CLOUD_ERR = { badkey = "The key was rejected.", nomodel = "The provider doesn't know that model.", credits = "Out of credits.",
     unreachable = "Can't reach the provider (internet or address).", ratelimit = "The provider is rate-limiting you.",
-    cap = "Your hourly limit is reached." }
+    cap = "Your hourly limit is reached.", p2down = "The Player2 app isn't running. Open it and sign in (player2.game).",
+    p2auth = "Player2 said no: sign in to the Player2 app." }
 -- the AI mode dropdown: Local / Cloud / Off
 function K.mode(s)
     if s.power == "off" then return "off" end
@@ -741,9 +821,9 @@ function K.modeMenu(cm)
         apply()
     end), tr("TipModeLocal", "The AI runs on your PC with Ollama. Needs a graphics card for good speed."))
     do
-        tip(cm:addOption(tr("ModeCloud", "Cloud") .. mark("cloud"), nil, function()
+        tip(cm:addOption(tr("ModeCloud", "Cloud") .. ((cur == "cloud" and not A.readCloud().p2) and " *" or ""), nil, function()
             local c = A.readCloud()
-            if c.exists and c.hasKey and A.validUrl(c.url) and A.validCloudModel(c.model) then
+            if c.exists and c.hasKey and not c.p2 and A.validUrl(c.url) and A.validCloudModel(c.model) then
                 local ok = A.writeCloud({ enabled = true })
                 if ok then apply() else K.cloudForm() end
             else
@@ -752,6 +832,11 @@ function K.modeMenu(cm)
         end), tr("TipModeCloud", "An online AI with your own key. First time it opens the cloud form; after that it switches straight over."))
         tip(cm:addOption(tr("ModeCloudSet", "Cloud settings..."), nil, function() K.cloudForm() end),
             tr("TipModeCloudSet", "Change the provider, key, model and hourly cap."))
+        -- pre-1.0: Player2, the free app (no key, no model): one click
+        tip(cm:addOption("Player2" .. ((cur == "cloud" and A.readCloud().p2) and " *" or ""), nil, function()
+            local ok = A.writeCloud({ enabled = true, url = A.P2_URL, provider = "player2", model = "player2", background = "off" })
+            if ok then apply() else K.cloudForm() end
+        end), tr("TipModeP2", "Free: the Player2 app (player2.game) runs the AI for you. Install it, sign in, leave it open while you play. No key, no graphics card needed here. Switches straight over."))
     end
     tip(cm:addOption(tr("ModeOff", "Off") .. mark("off"), nil, function()
         if s.power ~= "off" then K.send("power", "off") end
@@ -836,7 +921,9 @@ function K.cloudForm()
         ALifeLLMTalkWindow.render(self)
         local labels = { tr("LUrl", "Address"), tr("LKey", "Key"), tr("LModel", "Model"), tr("LMore", "Options") }
         for i, l in ipairs(labels) do self:drawText(l, 12, self.rows[i] + 4, 0.84, 0.7, 0.38, 1, UIFont.Small) end
-        local note = self.msg or tr("CloudNote", "What you say to people is sent to this provider. You pay them, not us. Your key stays on this PC.")
+        local p2 = A.isP2(self.url:getText())
+        local note = self.msg or (p2 and tr("CloudNoteP2", "Player2: no key, no model needed. Keep the Player2 app open and signed in while you play."))
+            or tr("CloudNote", "What you say to people is sent to this provider. You pay them, not us. Your key stays on this PC.")
         local col = self.msg and { 0.92, 0.45, 0.35 } or { 0.6, 0.6, 0.62 }
         self:drawText(note, 12, self.rows[5] + 4, col[1], col[2], col[3], 1, UIFont.Small)
         local err = K.cloudErr(A.last and A.last.cloud or nil)
@@ -849,7 +936,10 @@ end
 function K.providerMenu(form)
     local cm = ISContextMenu.get(0, getMouseX(), getMouseY())
     for _, p in ipairs(A.PROVIDERS) do
-        local o = cm:addOption(p.name, nil, function() form.url:setText(p.url) end)
+        local o = cm:addOption(p.name, nil, function()
+            form.url:setText(p.url)
+            if p.p2 then form.model:setText("player2") end
+        end)
         tip(o, p.what .. " <LINE> " .. p.url)
     end
 end

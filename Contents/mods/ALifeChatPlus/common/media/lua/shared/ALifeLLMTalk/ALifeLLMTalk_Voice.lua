@@ -27,7 +27,41 @@ local function writePtt(state)
         w:close()
     end)
 end
+-- pre-1.0 Linux (docs/PLAN-LINUX-P2.md): there is no global key hook, so the GAME reads the AI tab's talk key and
+-- writes alifetalk_ptt.txt; the Linux helper's speech to text (bridge/alifeai_stt.py) listens while it says "down".
+-- Only when the helper's status says ptt=game (the Windows helper hooks the key itself and never says so).
+-- Key names: org.lwjglx.input.Keyboard (javap, 42.21). Mouse: isMouseButtonDown(n) -> zombie.input.Mouse.isButtonDown,
+-- 2 = middle, 3/4 = the side buttons (GLFW order; unverified on every mouse, guarded).
+M.PTT_KEYS = { capslock = "KEY_CAPITAL", rightctrl = "KEY_RCONTROL", rightalt = "KEY_RMENU", leftalt = "KEY_LMENU",
+    scrolllock = "KEY_SCROLL", pause = "KEY_PAUSE", backtick = "KEY_GRAVE", tab = "KEY_TAB", insert = "KEY_INSERT",
+    home = "KEY_HOME", ["end"] = "KEY_END", pageup = "KEY_PRIOR", pagedown = "KEY_NEXT" }
+M.PTT_MOUSE = { middlemouse = 2, mouse4 = 3, mouse5 = 4 }
+local gp, gpAt = nil, -1e18
+-- { key = code } / { mouse = n } / false (the helper doesn't want the game to read the key)
+function M.gamePtt()
+    local now = nowMs()
+    if now - gpAt < 3000 and gp ~= nil then return gp end
+    gpAt = now
+    gp = false
+    local A = ALifeAISetup
+    if type(A) ~= "table" or type(A.readKV) ~= "function" then return gp end
+    local st = A.readKV("alifeai_status.txt")
+    local t = st and tonumber(st.t) or nil
+    if st == nil or st.ptt ~= "game" or t == nil or math.abs(now - t) > 20000 then return gp end
+    local word = "capslock"
+    pcall(function() local s = A.readSetup(); if s.ptt then word = string.lower(string.gsub(tostring(s.ptt), "[^%w]", "")) end end)
+    if M.PTT_MOUSE[word] then gp = { mouse = M.PTT_MOUSE[word], word = word }; return gp end
+    local name = M.PTT_KEYS[word]
+    if name == nil and string.match(word, "^f%d%d?$") then name = "KEY_" .. string.upper(word) end
+    if name == nil and string.match(word, "^%w$") then name = "KEY_" .. string.upper(word) end
+    local code = name and type(Keyboard) == "table" and tonumber(Keyboard[name]) or nil
+    gp = { key = code or (type(Keyboard) == "table" and Keyboard.KEY_CAPITAL) or 58, word = word,
+        typed = string.match(word, "^%w$") ~= nil or word == "backtick" }
+    return gp
+end
 function M.pttKey()
+    local g = M.gamePtt()
+    if g and g.key then return g.key end
     local k = M.settings.pttKey
     if type(k) == "number" then return k end
     if type(k) == "string" and type(Keyboard) == "table" and type(Keyboard[k]) == "number" then return Keyboard[k] end
@@ -47,7 +81,10 @@ local function typing()
     return false
 end
 function M.onPttDown(key)
-    if M.settings.voice == false or key ~= M.pttKey() or M.voiceState.down or typing() then return end
+    if M.settings.voice == false or key ~= M.pttKey() or M.voiceState.down then return end
+    -- a key you type with (a letter, `) doesn't listen while a text box is open; Caps Lock, F-keys, Ctrl/Alt always do
+    local g = M.gamePtt()
+    if (not g or g.typed) and typing() then return end
     M.voiceState.down, M.voiceState.at = true, nowMs()
     writePtt("down")
     local p = ALifeSide.you()
@@ -128,8 +165,29 @@ if type(M.fileKeys) == "table" then
         if not have then M.fileKeys[#M.fileKeys + 1] = k end
     end
 end
+-- a mouse button as the talk key (Linux helper): polled, since mouse buttons don't fire key events
+local mouseTick = 0
+function M.pttMouseTick()
+    mouseTick = mouseTick + 1
+    if mouseTick < 2 then return end
+    mouseTick = 0
+    local g = M.gamePtt()
+    if not (g and g.mouse) or M.settings.voice == false or type(isMouseButtonDown) ~= "function" then return end
+    local ok, down = pcall(isMouseButtonDown, g.mouse)
+    down = ok and down == true
+    if down and not M.voiceState.down then
+        M.voiceState.down, M.voiceState.at = true, nowMs()
+        writePtt("down")
+        local p = ALifeSide.you()
+        if p then pcall(function() p:setHaloNote("Listening...", 120, 200, 140, 120) end) end
+    elseif not down and M.voiceState.down then
+        M.voiceState.down = false
+        writePtt("up")
+    end
+end
 if type(Events) == "table" then
     if Events.OnKeyStartPressed then Events.OnKeyStartPressed.Add(function(k) pcall(M.onPttDown, k) end) end
     if Events.OnKeyPressed then ALifeHealth.add(Events.OnKeyPressed, "ALifeLLMTalk_Voice", function(k) pcall(M.onPttUp, k) end) end
+    if Events.OnTick then ALifeHealth.add(Events.OnTick, "ALifeLLMTalk_VoiceMouse", function() pcall(M.pttMouseTick) end) end
 end
 return M

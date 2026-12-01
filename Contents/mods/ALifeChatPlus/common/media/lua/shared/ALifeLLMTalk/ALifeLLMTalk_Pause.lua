@@ -33,7 +33,7 @@ if type(M.fileKeys) == "table" then
     for _, x in ipairs(M.fileKeys) do if x == "pauseListen" then have = true end end
     if not have then M.fileKeys[#M.fileKeys + 1] = "pauseListen" end
 end
-M.pauseCfg = { talkTiles = 14, shoutTiles = 26, baseMs = 5000, minMs = 1500, maxMs = 11000, spamWindowMs = 180000,
+M.pauseCfg = { talkTiles = 15, shoutTiles = 30, baseMs = 5000, minMs = 1500, maxMs = 11000, spamWindowMs = 180000,
     friendlyMs = 15000, friendlyMaxMs = 45000, planMs = 20000 }
 
 M.stopWords = { "wait", "stop", "hold on", "hold up", "don't shoot", "dont shoot", "please", "listen", "truce", "i give up",
@@ -113,6 +113,7 @@ function M.pauseHostiles(player, text, loud)
     if px == nil or not M.nearbyNpcs then return 0 end
     local now = nowMs()
     local r = loud and M.pauseCfg.shoutTiles or M.pauseCfg.talkTiles
+    if type(M.whisperTilesFor) == "function" then r = M.whisperTilesFor(player, loud) or r end -- pre-1.0: crouched = a whisper
     local n = 0
     for _, l in ipairs(M.nearbyNpcs(px, py, pz, r)) do
         local stance = fn(pa.Talk, "stance") and pa.Talk.stance(l.record, player) or "neutral"

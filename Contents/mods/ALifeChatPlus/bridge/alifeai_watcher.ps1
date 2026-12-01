@@ -2,7 +2,24 @@
 # Waits for Project Zomboid; starts Ollama if needed, then the AI bridge and push-to-talk voice; stops them when the
 # game closes. Writes Zomboid\Lua\alifeai_status.txt so the game can say what's wrong.
 $here = $PSScriptRoot
-$lua = Join-Path $env:USERPROFILE "Zomboid\Lua"
+# 42.23+: the game's getFileWriter/getFileReader moved to Zomboid\mod_storage\<mod id, lower case>; Zomboid\Lua is
+# only read as a fallback there. $lua = where the game's files are now (checked every loop), $logs = our logs (fixed).
+$logs = Join-Path $env:USERPROFILE "Zomboid\Lua"
+$modStore = Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus"
+function LuaNow { if (Test-Path -LiteralPath $script:modStore) { return $script:modStore } else { return $script:logs } }
+try { if (-not (Test-Path -LiteralPath $logs)) { New-Item -ItemType Directory -Force -Path $logs | Out-Null } } catch {}
+$lua = LuaNow
+$env:ALIFE_LUA_DIR = $lua
+# your own files (cloud key, prompts, AI tab choices, reports, NPC memory) follow to the new folder once; copies, never moves
+function Copy-UserFiles([string]$from, [string]$to) {
+  foreach ($n in @("alifeai_cloud.txt", "alifeai_cloud_usage.txt", "alifeai_prompts.txt", "alifeai_setup.txt", "alifeai_report.txt", "alifeai_report_state.json", "alifeai_report_manual_state.json", "alifeai_off.flag")) {
+    $s = Join-Path $from $n; $d = Join-Path $to $n
+    if ((Test-Path -LiteralPath $s) -and -not (Test-Path -LiteralPath $d)) { try { Copy-Item -LiteralPath $s -Destination $d -Force } catch {} }
+  }
+  $s = Join-Path $from "alifetalk_mem"; $d = Join-Path $to "alifetalk_mem"
+  if ((Test-Path -LiteralPath $s) -and -not (Test-Path -LiteralPath $d)) { try { Copy-Item -LiteralPath $s -Destination $d -Recurse -Force } catch {} }
+}
+if ($lua -ne $logs) { Copy-UserFiles $logs $lua }
 $HelperVer = "0.9.0"
 # 0.8.12: an Ollama model name (letters, digits . _ : / - only): nothing in it a shell could read
 function ValidModel([string]$m) { return ($m -match '^[A-Za-z0-9._:/\-]{1,120}$') -and ($m -notmatch '\.\.') -and ($m -notmatch '^[-/]') }
@@ -45,7 +62,7 @@ function FallbackModel([string]$m) {
 $model = ReadModel
 $pull = $null; $pulled = @{}
 # GPU log (NVIDIA): how much video memory the game + AI use while you play -> Zomboid\Lua\alifeai_gpu.txt
-$gpuLog = Join-Path $lua "alifeai_gpu.txt"; $gpuNext = 0; $gpuPeak = 0; $gpuSum = 0; $gpuN = 0
+$gpuLog = Join-Path $logs "alifeai_gpu.txt"; $gpuNext = 0; $gpuPeak = 0; $gpuSum = 0; $gpuN = 0
 function Log-Gpu {
   if ((NowMs) -lt $script:gpuNext) { return }
   $script:gpuNext = (NowMs) + 30000
@@ -62,7 +79,7 @@ function Log-Gpu {
   } catch {}
 }
 # 0.3.1: helper log (why it started, what it replaced, any loop error) -> Zomboid\Lua\alifeai_helper_log.txt
-$helperLog = Join-Path $lua "alifeai_helper_log.txt"
+$helperLog = Join-Path $logs "alifeai_helper_log.txt"
 function HLog($m) {
   try {
     if ((Test-Path $script:helperLog) -and (Get-Item $script:helperLog).Length -gt 200000) { Remove-Item $script:helperLog -Force }
@@ -95,10 +112,10 @@ $got = $false
 try { $got = $mutex.WaitOne(10000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
 if (-not $got) { HLog "another helper still holds the lock after stopping old ones - exiting"; exit }
 HLog ("helper running (replaced " + $old + " old process(es))")
-$bridgeLog = Join-Path $lua "alifeai_bridge_log.txt"
-$voiceLog = Join-Path $lua "alifeai_voice_log.txt"
+$bridgeLog = Join-Path $logs "alifeai_bridge_log.txt"
+$voiceLog = Join-Path $logs "alifeai_voice_log.txt"
 $bridge = $null; $voice = $null; $talk = $null; $bridgeFails = 0; $voiceFails = 0; $talkFails = 0; $started = 0
-$talkLog = Join-Path $lua "alifetalk_bridge_log.txt"
+$talkLog = Join-Path $logs "alifetalk_bridge_log.txt"
 $pyTried = $false; $pyInstall = $null
 # when the mod updates, restart on the new helper (no Setup re-run needed)
 $selfPath = $MyInvocation.MyCommand.Path
@@ -152,10 +169,11 @@ function PyCmd {
 function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 # 0.9.5+: AI power switch. Zomboid\Lualifeai_off.flag exists = AI is OFF: nothing is started, whatever the game or
 # Windows does. Made by "Stop AI (free memory).cmd" or the AI tab; "Turn AI back on.cmd" / the tab removes it.
-function AiOff { Test-Path -LiteralPath (Join-Path $script:lua "alifeai_off.flag") }
+# the .cmd switches write Zomboid\Lua; the game writes the new folder on 42.23: either one means off
+function AiOff { (Test-Path -LiteralPath (Join-Path $script:lua "alifeai_off.flag")) -or (Test-Path -LiteralPath (Join-Path $script:logs "alifeai_off.flag")) }
 function Set-Power([bool]$on) {
   $f = Join-Path $script:lua "alifeai_off.flag"
-  if ($on) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop } }
+  if ($on) { foreach ($g in @($f, (Join-Path $script:logs "alifeai_off.flag"))) { if (Test-Path -LiteralPath $g) { Remove-Item -LiteralPath $g -Force -ErrorAction Stop } } }
   else { [IO.File]::WriteAllText($f, "AI is off. Delete this file (or run Turn AI back on.cmd) to turn it on.", (New-Object System.Text.UTF8Encoding($false))) }
 }
 # 0.5.1 cloud AI: Zomboid\Lua\alifeai_cloud.txt with enabled=true, url, key and model -> no Ollama needed at all
@@ -302,7 +320,7 @@ function Write-Doctor {
   foreach ($n in @("OLLAMA_MAX_LOADED_MODELS", "OLLAMA_NUM_PARALLEL", "OLLAMA_FLASH_ATTENTION", "OLLAMA_KV_CACHE_TYPE")) { $out.Add($n + "=" + [Environment]::GetEnvironmentVariable($n, "User")) }
   Sec "health report (ALifeChatPlus_health.txt)"; foreach ($l in (Tail (Join-Path $script:lua "ALifeChatPlus_health.txt") 120)) { $out.Add($l) }
   Sec "bug reports (alifeai_report.txt)"; foreach ($l in (Tail (Join-Path $script:lua "alifeai_report.txt") 40)) { if ($l -match '^\s*url\s*=\s*\S') { $out.Add("url=(hidden)") } elseif ($l -and -not $l.StartsWith("#")) { $out.Add($l) } }
-  Sec "gpu"; foreach ($l in (Tail (Join-Path $script:lua "alifeai_gpu.txt") 5)) { $out.Add($l) }
+  Sec "gpu"; foreach ($l in (Tail (Join-Path $script:logs "alifeai_gpu.txt") 5)) { $out.Add($l) }
   Sec "last job"; foreach ($l in (Tail (Join-Path $script:lua "alifeai_setup_status.txt") 20)) { $out.Add($l) }
   Sec "helper log"; foreach ($l in (Tail $script:helperLog 60)) { $out.Add($l) }
   Sec "AI bridge log"; foreach ($l in (Tail $script:bridgeLog 60)) { $out.Add($l) }
@@ -430,6 +448,15 @@ function Log-Off { if (-not $script:offLogged) { $script:offLogged = $true; HLog
 
 while ($true) {
   Restart-IfUpdated
+  # 42.23+: the game started writing to mod_storage -> follow it, restart the bridges on the new folder
+  $nl = LuaNow
+  if ($nl -ne $lua) {
+    HLog ("game files now in " + $nl + " (was " + $lua + ")")
+    Copy-UserFiles $lua $nl
+    $lua = $nl; $env:ALIFE_LUA_DIR = $nl
+    if ($bridge -or $voice -or $talk) { Stop-All }
+    $bridge = $null; $voice = $null; $talk = $null
+  }
   $game = Get-Process -Name "ProjectZomboid64","ProjectZomboid32","java" -ErrorAction SilentlyContinue |
     Where-Object { $_.ProcessName -ne "java" -or ($_.Path -and $_.Path -match "ProjectZomboid") }
   if (-not $game) {

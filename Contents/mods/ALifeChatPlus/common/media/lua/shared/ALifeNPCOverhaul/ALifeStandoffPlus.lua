@@ -50,6 +50,7 @@ P.DEFAULTS = {
     standoffCallOut = true,     -- you can call out someone whose name you know
     standoffJoin = true,        -- someone who likes you a lot may lower arms and join
     standoffJoinOpinion = 60,   -- ... this much
+    standoffAnswerTiles = 30,   -- pre-1.0: your answer reaches a crew in a stand-off with you this far (A-Life: 14, shout 25; its crews call from 30)
 }
 P.FILE_KEYS = {}
 for k in pairs(P.DEFAULTS) do P.FILE_KEYS[#P.FILE_KEYS + 1] = k end
@@ -550,10 +551,31 @@ function P.wrapRobberyTake()
 end
 
 -- your words in a stand-off: party orders go to your people; free words the AI reads
+-- pre-1.0 (Nov 30, andrer: "when I try to respond they continue to threaten but eventually give up"): A-Life's crews
+-- call out a demand from as far as they can be heard (earshot 30 tiles) but only hear an answer within 14 (a shout 25):
+-- answer from farther and it went nowhere, the crew waited and left. If you can hear them shouting at you, they can
+-- hear you answer: while a stand-off with you is on, answers (typed or picked) carry standoffAnswerTiles.
+function P.withReach(St, f, ...)
+    local want = num(P.setting("standoffAnswerTiles"), 0)
+    if not P.on() or want <= 0 then return f(...) end
+    local a, sh = St.answerReach, St.shoutReach
+    if tonumber(a) ~= nil and want > a then St.answerReach = want end
+    if tonumber(sh) ~= nil and want > sh then St.shoutReach = want end
+    local r = { pcall(f, ...) }
+    St.answerReach, St.shoutReach = a, sh
+    if not r[1] then error(r[2], 0) end
+    return r[2], r[3], r[4], r[5]
+end
+function P.wrapChoice(St)
+    local orig = St.onChoice
+    St.onChoice = function(...) return P.withReach(St, orig, ...) end
+end
 function P.wrapWords(St)
     local orig = St.onPlayerWords
     P.orig.words = orig
-    St.onPlayerWords = function(player, text, loud, now)
+    local body
+    St.onPlayerWords = function(player, text, loud, now) return P.withReach(St, body, player, text, loud, now) end
+    body = function(player, text, loud, now)
         if not P.on() then return orig(player, text, loud, now) end
         local s = fn(St, "stateFor") and St.stateFor(player) or nil
         if s == nil or s.phase == "done" or s.phase == "turning" then return orig(player, text, loud, now) end
@@ -711,7 +733,7 @@ function P.install()
     P.installed = true
     local n = 0
     for _, w in ipairs({ { "say", P.wrapSay }, { "start", P.wrapStart }, { "handle", P.wrapHandle }, { "remember", P.wrapRemember },
-            { "onPlayerWords", P.wrapWords } }) do
+            { "onPlayerWords", P.wrapWords }, { "onChoice", P.wrapChoice } }) do
         if fn(St, w[1]) then
             local ok, err = pcall(w[2], St)
             if ok then n = n + 1 else log("wrap " .. w[1] .. " failed: " .. tostring(err)) end
@@ -722,7 +744,7 @@ function P.install()
         ALifeWalkie.afterCall = ALifeWalkie.afterCall or {}
         table.insert(ALifeWalkie.afterCall, function(player, args, res) pcall(P.onRadioCall, player, args, res) end)
     end
-    log("ready v" .. P.VERSION .. ": " .. n .. "/6 hooks on A-Life's stand-offs (voice, typed answers, lies, memory, odds, toll, party orders, radio, call out)")
+    log("ready v" .. P.VERSION .. ": " .. n .. "/7 hooks on A-Life's stand-offs (voice, typed answers, lies, memory, odds, toll, party orders, radio, call out); answers carry " .. tostring(P.setting("standoffAnswerTiles")) .. " tiles")
     return true
 end
 if Events ~= nil then

@@ -6,7 +6,7 @@ param(
   [string]$Model = "small.en",       # CPU model: small.en (accurate) / base.en (faster, sloppier)
   [string]$GpuModel = "large-v3-turbo-q5_0",   # GPU model: big, accurate, fast on an RTX card
   [switch]$Cpu,                      # force CPU only
-  [string]$LuaDir = (Join-Path $env:USERPROFILE "Zomboid\Lua"),
+  [string]$LuaDir = $(if ($env:ALIFE_LUA_DIR) { $env:ALIFE_LUA_DIR } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus")) { Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus" } else { Join-Path $env:USERPROFILE "Zomboid\Lua" }),
   [string]$WDir = (Join-Path $env:USERPROFILE "Zomboid\alifeai_whisper")
 )
 $ErrorActionPreference = "Stop"
@@ -79,7 +79,7 @@ if ($Key -eq 0) {
   $kf = Join-Path $PSScriptRoot "ptt_key.txt"
   if (Test-Path $kf) { $name = ((Get-Content $kf -TotalCount 1) -replace "[^A-Za-z0-9]", "").ToLower() }
   # 0.8.12: the game's AI tab (Zomboid\Lua\alifeai_setup.txt, ptt=) wins over ptt_key.txt and survives mod updates
-  $sf = Join-Path $env:USERPROFILE "Zomboid\Lua\alifeai_setup.txt"
+  $sf = Join-Path $LuaDir "alifeai_setup.txt"
   if (Test-Path -LiteralPath $sf) {
     foreach ($l in (Get-Content -LiteralPath $sf -Encoding UTF8)) { if ($l -match '^\s*ptt\s*=\s*(\S+)') { $name = ($Matches[1] -replace "[^A-Za-z0-9]", "").ToLower() } }
   }

@@ -103,7 +103,7 @@ function K.openFolder()
     local ok = false
     if real and type(showFolderInDesktop) == "function" then ok = pcall(showFolderInDesktop, dir) end
     if ok then
-        if fn(M, "momToast") then pcall(M.momToast, lx() and tr("FolderOpenedLinux", "Opened the AI folder. Run \"Set up on Linux.sh\" once: in a terminal type bash and a space, drag the file in, press Enter.")
+        if fn(M, "momToast") then pcall(M.momToast, lx() and tr("FolderOpenedLinux", "Opened the AI folder. Run \"Set up on Linux.txt\" once: in a terminal type bash and a space, drag the file in, press Enter.")
             or tr("FolderOpened", "Opened the AI folder. First time: double-click Setup.cmd. Already set up: Restart AI helper.cmd.")) end
         ALifeHealth.note(TAG, "opened " .. dir)
         return true
@@ -169,11 +169,11 @@ function K.stepText(step, s)
     if id == "helper" then
         if st == "ok" then
             local auto = s.autostart == "on" and (lx() and tr("AutoOnLinux", "It starts with your desktop.") or tr("AutoOn", "It starts with Windows."))
-                or (s.autostart == "off" and (lx() and tr("AutoOffLinux", "It does NOT start with your desktop: after a restart run \"Set up on Linux.sh\" again.")
+                or (s.autostart == "off" and (lx() and tr("AutoOffLinux", "It does NOT start with your desktop: after a restart run \"Set up on Linux.txt\" again.")
                 or tr("AutoOff", "It does NOT start with Windows: after a restart you run it by hand.")) or "")
             return tr("HelperOk", "Running{1}.", s.helperVer and (" (v" .. esc(s.helperVer) .. ")") or "") .. " " .. auto
         end
-        if lx() then return tr("HelperDownLinux", "Not running. Open the mod's bridge folder and run \"Set up on Linux.sh\" once (in a terminal: bash \"Set up on Linux.sh\"). After that it starts with your desktop. Hover \"Start the helper\" for why the game can't do it.") end
+        if lx() then return tr("HelperDownLinux", "Not running. Open the mod's bridge folder and run \"Set up on Linux.txt\" once (in a terminal: bash \"Set up on Linux.txt\"). After that it starts with your desktop. Hover \"Start the helper\" for why the game can't do it.") end
         return tr("HelperDown", "Not running. Open the mod's bridge folder and run \"Restart AI helper.cmd\" (first time: \"Setup.cmd\"). After that it starts with Windows. Hover \"Start the helper\" for why the game can't do it.")
     elseif id == "ollama" then
         if st == "ok" then return tr("OllamaOk", "Installed and running.") end
@@ -618,7 +618,7 @@ function K.helperHelp(copied)
     if lx() then
         local text = " <SIZE:medium> " .. tr("HelpHelperT", "Start the AI helper") .. " <LINE> <SIZE:small> "
             .. (copied and (tr("CopiedLinux", "Couldn't open the folder for you, so its path is on your clipboard.") .. " <LINE> <LINE> ") or "")
-            .. tr("HelpHelperLinux", "The game isn't allowed to start programs on your PC (that keeps you safe from mods). The AI helper is a small Python program from this mod that starts the AI when the game opens and stops it when the game closes. <LINE> <LINE> 1. Open a terminal. <LINE> 2. Type bash and a space, drag \"Set up on Linux.sh\" from this folder into the terminal, press Enter: <LINE> {1} <LINE> It needs Python 3 (every desktop Linux has it) and makes the helper start with your desktop. <LINE> <LINE> Then come back here. Step 1 turns green within a few seconds. Everything else (Ollama, a model, Player2, a cloud AI, speech to text, NPC voices) is set up from this tab.", esc(K.bridgeDir()))
+            .. tr("HelpHelperLinux", "The game isn't allowed to start programs on your PC (that keeps you safe from mods). The AI helper is a small Python program from this mod that starts the AI when the game opens and stops it when the game closes. <LINE> <LINE> 1. Open a terminal. <LINE> 2. Type bash and a space, drag \"Set up on Linux.txt\" from this folder into the terminal, press Enter: <LINE> {1} <LINE> It needs Python 3 (every desktop Linux has it) and makes the helper start with your desktop. <LINE> <LINE> Then come back here. Step 1 turns green within a few seconds. Everything else (Ollama, a model, Player2, a cloud AI, speech to text, NPC voices) is set up from this tab.", esc(K.bridgeDir()))
         local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
         local w, h = math.min(620, sw - 40), math.min(360, sh - 40)
         local modal = ISModalRichText:new((sw - w) / 2, (sh - h) / 2, w, h, text, false)
@@ -656,7 +656,7 @@ function K.actions(menuAt)
     local list = {}
     local function add(a) list[#list + 1] = a end
     add({ label = tr("BtnFolder", "Open the AI folder"), accent = not up,
-        tip = lx() and tr("TipFolderLinux", "Opens the mod's bridge folder: \"Set up on Linux.sh\" (first time, or to restart the helper). The game can't run it for you (safety rule), but it can take you there.")
+        tip = lx() and tr("TipFolderLinux", "Opens the mod's bridge folder: \"Set up on Linux.txt\" (first time, or to restart the helper). The game can't run it for you (safety rule), but it can take you there.")
             or tr("TipFolder", "Opens the mod's bridge folder in Windows Explorer: Setup.cmd (first time), Restart AI helper.cmd, Set up cloud AI.cmd. The game can't run them for you (safety rule), but it can take you there."),
         fn = function() K.openFolder() end })
     if not up then
@@ -694,7 +694,7 @@ function K.actions(menuAt)
         local on = s.autostart == "on"
         add({ label = lx() and (on and tr("BtnAutoOnLinux", "Starts with desktop: on") or tr("BtnAutoOffLinux", "Starts with desktop: off"))
                 or (on and tr("BtnAutoOn", "Starts with Windows: on") or tr("BtnAutoOff", "Starts with Windows: off")),
-            tip = lx() and tr("TipAutoLinux", "On: the helper starts quietly when you log in (~/.config/autostart) and waits for the game. Off: run \"Set up on Linux.sh\" yourself before playing. Click to switch.") or tr("TipAuto", "On: the helper starts quietly when Windows starts and waits for the game (it uses almost nothing until the game opens). Off: run \"Restart AI helper.cmd\" yourself before playing. Click to switch."),
+            tip = lx() and tr("TipAutoLinux", "On: the helper starts quietly when you log in (~/.config/autostart) and waits for the game. Off: run \"Set up on Linux.txt\" yourself before playing. Click to switch.") or tr("TipAuto", "On: the helper starts quietly when Windows starts and waits for the game (it uses almost nothing until the game opens). Off: run \"Restart AI helper.cmd\" yourself before playing. Click to switch."),
             fn = function() K.send("autostart", on and "off" or "on") end })
     end
     if up then -- pre-1.0: NPC voices

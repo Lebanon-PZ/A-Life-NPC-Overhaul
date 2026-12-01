@@ -2,12 +2,44 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Nov 30 2026: FIXES (Joe, andrer). Harness-tested (docs/tests/test_fix_nov30.lua: old code fails 15, new passes 24;
+  bridge checked in Python), not played.
+  * NPCs too touchy about yelling. A-Life counted every shout near a wary or neutral group as a strike (shout key,
+    "!" lines, "yell ..."), ate the line with a telling-off, and turned the group hostile on the 5th; strikes only
+    reset after 2 quiet minutes. Now (ALifeShoutCalm, on A-Life's own ladder): strikes fade one per 45 s of quiet,
+    talk reaches 15 tiles and a typed yell 30 (were 14 / 32 for hearing, and A-Life answered only to 12 / 25; A-Life's
+    answer range now follows the sandbox hearing range, setting talkReachSync); a typed yell is talk that grabs
+    attention: answered, no strike (before, any wary or neutral person in range ate it with "keep your voice down"); shouting with the dead within
+    8 tiles is a call for help. The wordless shout key is still noise: a string of those still turns them. Settings: shoutCalm,
+    shoutForgiveSec, shoutTalkTiles, shoutDangerTiles.
+  * Whispering: crouched, what you type is a whisper, heard 6 tiles like vanilla's (who answers, who overhears, who stops to
+    listen). A yell while crouched is still a yell. (The old crouch whisper was in Chat Plus's radio hook, off since
+    the A-Life Talk merge.) Settings: whisperCrouch, whisperTiles.
+  * Two hover labels over the same head (Jeem's name box, drawn at once, and our hover line). Now one quiet line
+    after the same half-second rest: name - what they're doing, then how they are toward you. Steps aside while
+    they talk. Settings: hoverOneTag (off = Jeem's box back), hoverTagLines.
+  * NPCs idling at the start. Root cause in A-Life: when an encounter ends, a fixed ~30% of crews (a stable roll per
+    group vs SwitchChance) are stamped "hold" and only broken-car crews ever leave it. The brain now tells a held
+    crew what to do after 1 game hour (A-Life's own leaveEntry, pushed toward the brain's job, else supplies), never
+    while you're within 8 tiles, never Jeem residents. Groups with no brain job yet lean toward food runs.
+    Settings: brainWakeHold, brainWakeHoldH, brainWakeTalkTiles, brainWorkDefault.
+  * A 28-year-old man said he was a 70-year-old woman. Root cause: the persona background was picked without the
+    age and, when no body was near yet, without the sex (142 of 300 test men got a woman's or wrong-age background).
+    Picks now fit sex and age (grandparents 58+, Vietnam vets 40+, teens 13-19...). Old saves: a misfit row gets a
+    fitting background once the body is seen (same personality where possible, keeps what you learned), and the
+    bridge writes the backstory again. The AI now gets the age ("a 28-year-old man") and is told age and sex are
+    fixed. Bridge protocol 0.8.13 (update the helper).
+  * Stand-offs (andrer): a crew demanded food from 15-30 tiles off, your answer went nowhere (A-Life hears answers
+    within 14 tiles, a shout 25, but calls from 30), they waited and gave up. Answers, typed or picked, now carry
+    standoffAnswerTiles (30) while a stand-off with you is on.
+
 - Nov 29 2026 (2): LINUX AI + PLAYER2. Harness-tested (old code fails, new passes; Python tests against a fake
   Ollama + fake Player2 app on Windows), not run on a real Linux PC, not played. docs/PLAN-LINUX-P2.md.
+  * Steam refuses .sh files on upload, so the setup script is "Set up on Linux.txt" (run it the same way: bash "Set up on Linux.txt").
   * Linux: a Python helper (bridge/alifeai_helper.py) does what the Windows PowerShell helper does: waits for the
     game, starts Ollama (or skips it for a cloud AI / Player2), the AI bridge, the chat bridge and speech to text,
     stops them when the game closes, answers the AI tab (same files, same fixed actions). One-time step: run
-    bridge/"Set up on Linux.sh" (autostart via ~/.config/autostart). Everything else from the AI tab: Get Ollama
+    bridge/"Set up on Linux.txt" (autostart via ~/.config/autostart). Everything else from the AI tab: Get Ollama
     (Ollama's own tarball into ~/.local/share/ALifeNPCOverhaul, no sudo), models, test reply, NPC voices, HD voices
     (NVIDIA, needs PortAudio), speech to text, doctor check.
   * The AI bridge has a Python twin (alifeai_bridge.py) that reads its prompts from alifeai_bridge.ps1, so both

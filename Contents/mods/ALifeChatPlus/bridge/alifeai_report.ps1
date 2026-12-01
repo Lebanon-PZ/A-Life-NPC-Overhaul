@@ -108,7 +108,9 @@ function Rep-Int($cfg, [string]$key, [int]$default) {
 }
 function Rep-Console([string]$luaDir, [int]$lines) {
   if ($lines -le 0) { return "" }
-  try { return (Get-Content -LiteralPath (Join-Path (Split-Path $luaDir -Parent) "console.txt") -Tail $lines -Encoding UTF8) -join "`r`n" } catch { return "" }
+  # 42.23+: $luaDir can be Zomboid\mod_storage\alifechatplus -> console.txt is two folders up
+  $zd = Split-Path $luaDir -Parent; if ((Split-Path $zd -Leaf) -eq "mod_storage") { $zd = Split-Path $zd -Parent }
+  try { return (Get-Content -LiteralPath (Join-Path $zd "console.txt") -Tail $lines -Encoding UTF8) -join "`r`n" } catch { return "" }
 }
 # forum channel first (the author's is one: each report = its own post); a plain text channel answers 400 -> again without
 function Rep-Send([string]$url, [string]$content, $files, [string]$title, $post) {

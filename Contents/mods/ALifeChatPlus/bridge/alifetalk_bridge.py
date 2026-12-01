@@ -30,7 +30,7 @@ from alifetalk_memory import Memory, SUMMARY_SCHEMA, Embedder  # noqa: E402
 import alifetalk_prompts as PROMPTS  # noqa: E402  0.8.12: prompt text + AI rules from prompts.txt / alifeai_prompts.txt, live
 # pre-1.0: bug reports moved to the helper (alifeai_report.ps1): they go out with the AI off too
 
-VERSION = "0.8.12"  # 0.8.12: voice follows the line (voiceByGame + alifetalk_voice_lines.txt, spoke pushes carry the line id)
+VERSION = "0.8.13"  # 0.8.13: npc.age in the prompt, persona.restory (a re-fitted persona's backstory is written again). 0.8.12: voice follows the line (voiceByGame + alifetalk_voice_lines.txt, spoke pushes carry the line id)
 # pre-1.0 NPC voices: with req.voiceByGame the GAME voices each line as it draws it (exact text, only lines that show);
 # the bridge voices its own result only for these (they are not drawn over anyone's head)
 SELF_VOICE_MODES = ("radio", "walkie", "bulletin")
@@ -62,11 +62,12 @@ def log(*a):
 
 
 def default_dir():
-    env = os.environ.get("ALIFETALK_DIR")
+    env = os.environ.get("ALIFETALK_DIR") or os.environ.get("ALIFE_LUA_DIR")
     if env:
         return env
     home = os.environ.get("USERPROFILE") or os.path.expanduser("~")
-    return os.path.join(home, "Zomboid", "Lua")
+    ms = os.path.join(home, "Zomboid", "mod_storage", "alifechatplus")  # 42.23+ game files
+    return ms if os.path.isdir(ms) else os.path.join(home, "Zomboid", "Lua")
 
 
 # 0.8.2 part 2: THE AI PICKS THE COMMAND. When the player talks to one of their own people and no command words
@@ -1282,7 +1283,12 @@ def _build_system_core(req):
     you = req.get("you") or {}
     name = _s(npc.get("name")) or "a survivor"
     sex = {"f": "woman", "m": "man"}.get(npc.get("sex"), "survivor")
-    who = [f"You are {name}, a {sex} surviving in Knox County, Kentucky, July 1993, after the dead started walking."]
+    age = npc.get("age")
+    age = int(age) if isinstance(age, (int, float)) and 10 <= age <= 99 else None  # 0.8.13: the age the game shows
+    who = [f"You are {name}, a {f'{age}-year-old ' if age else ''}{sex} surviving in Knox County, Kentucky, July 1993, "
+           "after the dead started walking."]
+    if age or npc.get("sex") in ("f", "m"):
+        who.append("Your age and sex are fixed facts: never say or imply you are older, younger, or another sex.")
     role = _s(npc.get("title")) or _s(npc.get("role"))
     if role:
         who.append(f"Role: {role}" + (f" ({_s(npc.get('role'))})" if npc.get("title") and npc.get("role") else "") + ".")
@@ -3025,6 +3031,18 @@ def news_bulletin(req, args, ollama, should_abort=None):
     return text
 
 
+def _story_fits(st, pz):
+    """0.8.13: a saved backstory still fits when the game hasn't re-fitted the persona since (persona.restory / id)."""
+    if not st:
+        return False
+    if isinstance(pz, dict):
+        if pz.get("restory"):
+            return st.get("pid") is not None and st.get("pid") == pz.get("id")
+        if st.get("pid") is not None and pz.get("id") is not None and st.get("pid") != pz.get("id"):
+            return False
+    return True
+
+
 def story_bits(job, args, ollama, should_abort=None):
     """Persistent 2-4 sentence backstory consistent with personality, profession, faction and 1993 Knox County."""
     pz = job.get("persona") or {}
@@ -3035,7 +3053,7 @@ def story_bits(job, args, ollama, should_abort=None):
               "words each, third person): before = their life before the outbreak, lost = who they lost, survived = how they "
               "survived the first weeks, secret = a secret or regret. Kentucky 1993, Knox County towns only (Muldraugh, West "
               "Point, Riverside, Rosewood, March Ridge, Louisville). Grounded, specific, no superpowers, no cures.\n"
-              f"Name: {_s(npc.get('name'), 40)}. Sex: {_s(npc.get('sex'), 2)}. Role: {_s(npc.get('title') or npc.get('role'), 60)}. "
+              f"Name: {_s(npc.get('name'), 40)}. Sex: {_s(npc.get('sex'), 2)}. Age: {_s(npc.get('age'), 3) or 'adult'}. Role: {_s(npc.get('title') or npc.get('role'), 60)}. "
               f"Group: {_s(npc.get('faction'), 50)}. Personality: {_s(pz.get('line'), 260)}. "
               f"Ideas you may use or improve: {_s(' '.join(pz.get('fallback') or []), 500)}")
     body = {"model": ollama.model_for("story"), "messages": [{"role": "system", "content": prompt},
@@ -3409,6 +3427,8 @@ def run(args):
                     req["_memory"] = memory.prompt_block(req)
                     if req.get("uid"):
                         st = memory.story_of(req.get("worldId"), req["uid"])
+                        if st and not _story_fits(st, req.get("persona")):
+                            st = None  # 0.8.13: written for a persona the game has since re-fitted
                         if st:
                             req["_story"] = " ".join(st["bits"])
                         elif isinstance(req.get("persona"), dict) and req["persona"].get("needStory"):
@@ -3530,7 +3550,7 @@ def run(args):
                 and time.time() - last_story_at >= getattr(args, "story_gap", 20.0):
             last_story_at = time.time()  # v0.4.2: at most one backstory per ~20 s, only after 3 s of quiet
             (world, suid), job = story_todo.popitem()
-            if memory.story_of(world, suid) is None:
+            if not _story_fits(memory.story_of(world, suid), job.get("persona")):
                 my = last_id
 
                 def interrupted():
@@ -3549,7 +3569,8 @@ def run(args):
                     if not bits:
                         bits, src = [b for b in (job["persona"].get("fallback") or []) if isinstance(b, str)], "template"
                     if bits:
-                        memory.set_story(world, suid, bits, src)
+                        memory.set_story(world, suid, bits, src,
+                                         (job.get("persona") or {}).get("id") if isinstance(job.get("persona"), dict) else None)
                         push(push_path, "story", suid, [src] + bits)
                         log(f"  backstory ({src}) for {_s((job.get('npc') or {}).get('name'), 40)} in "
                             f"{(time.perf_counter() - t1) * 1000:.0f} ms")

@@ -28,7 +28,7 @@ ALifeLLMTalk = ALifeLLMTalk or {}
 local M = ALifeLLMTalk
 local earlySettings = type(M.settings) == "table" and M.settings or nil -- pre-1.0: shared modules' keys (AA_Side)
 
-M.VERSION = "0.8.12" -- bridge protocol version: the bridge warns when older than this. Mod version is in mod.info.
+M.VERSION = "0.8.13" -- bridge protocol version: the bridge warns when older than this. Mod version is in mod.info.
 M.REQ_FILE = "alifetalk_request.json"
 M.REPLY_FILE = "alifetalk_reply.txt"
 M.STATUS_FILE = "alifetalk_status.txt"
@@ -94,8 +94,8 @@ M.settings = {
     banterPlayerTiles = 15, -- only when you are this close (you are the audience)
     targetLockMs = 30000,   -- right-click "Talk (type in chat)" makes that NPC the addressee for this long
     -- v3.2 hearing ranges (tiles): who can hear a line depends on how loud it is
-    talkTiles = 14,         -- normal speech (player or NPC)
-    shoutTiles = 32,        -- shouted chat ("!" or the shout key)
+    talkTiles = 15,         -- normal speech (player or NPC)
+    shoutTiles = 30,        -- shouted chat ("!" or the shout key)
     -- pre-1.0 MP (docs/PLAN-MP.md P2): the server builds the AI request, the talking player's own bridge answers
     localGreet = true,      -- Nov 16: a plain hello / how are you is answered by A-Life locally, never waits for the AI (off = AI takes it)
     healNeed = 10,          -- pre-1.0 (Joe Nov 19): Need they gain when you treat their wounds (pills / food / water when down: half; 0 = off)
@@ -1595,6 +1595,7 @@ function M.buildRequest(player, listener, text, intent, stance, now)
         end
     end
     if shell ~= nil then pcall(function() npc.sex = shell:isFemale() and "f" or "m" end) end -- the body the player sees wins (no body: dead or far, record sex stands)
+    if fn(M, "ageOf") then pcall(function() npc.age = tonumber(M.ageOf(uid)) end) end -- pre-1.0: the age the People page shows (the AI made one up)
     if fn(roles, "factsFor") then
         local ok, facts = pcall(roles.factsFor, record)
         if ok and type(facts) == "table" then npc.title, npc.rank = facts.name, facts.rank end

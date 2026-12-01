@@ -3,7 +3,7 @@
 param(
   [string]$Model  = "gemma4-npc",
   [string]$Ollama = "http://localhost:11434",
-  [string]$LuaDir = (Join-Path $env:USERPROFILE "Zomboid\Lua")
+  [string]$LuaDir = $(if ($env:ALIFE_LUA_DIR) { $env:ALIFE_LUA_DIR } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus")) { Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus" } else { Join-Path $env:USERPROFILE "Zomboid\Lua" })
 )
 $ErrorActionPreference = "Continue"
 # only one bridge at a time (the helper may already have started one)

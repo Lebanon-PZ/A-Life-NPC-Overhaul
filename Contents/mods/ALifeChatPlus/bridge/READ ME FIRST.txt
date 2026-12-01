@@ -33,7 +33,7 @@ BUG REPORT
   In game: AI tab > Doctor check, then send Zomboid\Lua\alifeai_doctor.txt.
 
 LINUX
-  Set up on Linux.sh        Run once in a terminal:  bash "Set up on Linux.sh"
+  Set up on Linux.txt        Run once in a terminal:  bash "Set up on Linux.txt"
                             Needs Python 3 (every desktop Linux has it). Starts the helper now and when you log
                             in. Run it again to restart the helper. Then everything is set up in the game's AI tab:
                             Ollama (into your own folder, no password), a model, Player2, a cloud AI, speech to

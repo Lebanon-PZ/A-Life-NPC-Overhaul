@@ -6,7 +6,7 @@ game closes. Answers the game's AI tab through Zomboid/Lua files:
   alifeai_status.txt        helper -> game every 5 s
   alifeai_cmd.txt           game -> helper: ONE fixed action (the same list as the Windows helper + stt_install)
   alifeai_setup_status.txt  helper -> game: the running/last job
-Run once:   python3 alifeai_helper.py --setup     (what "Set up on Linux.sh" does: autostart + start now)
+Run once:   python3 alifeai_helper.py --setup     (what "Set up on Linux.txt" does: autostart + start now)
 Standard library only. Never runs a shell line built from game input: model names are checked and only go into
 Ollama's web API as JSON."""
 import argparse
@@ -41,7 +41,28 @@ STT_DIR = os.path.join(DATA, "stt")
 OLLAMA_DIR = os.path.join(DATA, "ollama")
 AUTOSTART = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"),
                          "autostart", "alife-npc-overhaul-helper.desktop")
-HELPER_LOG = os.path.join(LUA, "alifeai_helper_log.txt")
+# 42.23+: game files can move to mod_storage while we run (see run()); our own log stays in Zomboid/Lua
+HELPER_LOG = os.path.join(C.legacy_lua_dir(), "alifeai_helper_log.txt")
+USER_FILES = ("alifeai_cloud.txt", "alifeai_cloud_usage.txt", "alifeai_prompts.txt", "alifeai_setup.txt",
+              "alifeai_report.txt", "alifeai_off.flag")
+
+
+def copy_user_files(src, dst):
+    """Your own files follow to the new folder once: copies, never moves (going back to 42.21 still works)."""
+    import shutil
+    for n in USER_FILES:
+        s, d = os.path.join(src, n), os.path.join(dst, n)
+        if os.path.isfile(s) and not os.path.exists(d):
+            try:
+                shutil.copy2(s, d)
+            except OSError:
+                pass
+    s, d = os.path.join(src, "alifetalk_mem"), os.path.join(dst, "alifetalk_mem")
+    if os.path.isdir(s) and not os.path.exists(d):
+        try:
+            shutil.copytree(s, d)
+        except OSError:
+            pass
 
 
 def hlog(m):
@@ -165,14 +186,15 @@ class Proc:
 
 # ===== small file helpers ============================================================================================
 def ai_off():
-    return os.path.exists(os.path.join(LUA, "alifeai_off.flag"))
+    return any(os.path.exists(os.path.join(d, "alifeai_off.flag")) for d in (LUA, C.legacy_lua_dir()))
 
 
 def set_power(on):
     f = os.path.join(LUA, "alifeai_off.flag")
     if on:
-        if os.path.exists(f):
-            os.remove(f)
+        for g in (f, os.path.join(C.legacy_lua_dir(), "alifeai_off.flag")):
+            if os.path.exists(g):
+                os.remove(g)
     else:
         C.write_atomic(f, "AI is off. Delete this file (or press Turn the AI on in the game's AI tab) to turn it on.")
 
@@ -1002,9 +1024,22 @@ class Helper:
         return st
 
     def run(self):
+        global LUA
         hlog("helper starting from %s (pid %d)" % (HERE, os.getpid()))
+        try:
+            os.makedirs(C.legacy_lua_dir(), exist_ok=True)
+        except OSError:
+            pass
+        if LUA != C.legacy_lua_dir():
+            copy_user_files(C.legacy_lua_dir(), LUA)
         while True:
             self.restart_if_updated()
+            nl = C.lua_dir()
+            if nl != LUA:
+                hlog("game files now in %s (was %s)" % (nl, LUA))
+                copy_user_files(LUA, nl)
+                LUA = nl
+                self.stop_all()
             if not game_running():
                 if self.bridge.alive() or self.talk.alive() or self.stt.alive() or self.serve.alive():
                     hlog("game closed: stopping the AI")

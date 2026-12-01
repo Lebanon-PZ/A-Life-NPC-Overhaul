@@ -74,7 +74,7 @@ function M.personaFacts(record)
     if fn(pa.Talk, "shellFor") then
         pcall(function()
             local sh = pa.Talk.shellFor(record.uid)
-            if sh ~= nil then f.sex = sh:isFemale() and "f" or "m" end
+            if sh ~= nil then f.sex = sh:isFemale() and "f" or "m"; f.bodySex = f.sex end -- the body the player sees
         end)
     end
     if f.sex == "female" then f.sex = "f" elseif f.sex == "male" then f.sex = "m" end
@@ -87,8 +87,33 @@ function M.personaFacts(record)
     return f
 end
 
--- weighted, uid-seeded pick among the entries that match who they are
-function M.pickPersona(uid, facts)
+-- pre-1.0 (Nov 30): backgrounds that only fit some ages (a 28-year-old man was a "Church-Going Grandmother": the
+-- pick knew neither age nor, with no body near yet, sex). Background key -> { youngest, oldest }.
+M.personaAgeFit = M.personaAgeFit or { granny = { 58, 99 }, grandpa = { 58, 99 }, namvet = { 40, 99 }, lifer = { 45, 99 },
+    teen = { 13, 19 }, student = { 18, 27 }, trainee_bg = { 17, 26 }, officer_mil = { 21, 33 } }
+
+-- an age from who A-Life says they are (temperament + role label), stable per uid; needs no persona
+function M.baseAge(uid, facts)
+    local temper = tostring(facts and facts.temper or "seasoned")
+    local lo, hi = 24, 58
+    if string.find(temper, "fresh", 1, true) then lo, hi = 18, 40 end
+    if string.find(temper, "veteran", 1, true) then lo, hi = 32, 66 end
+    local label = string.lower(tostring(facts and facts.label or ""))
+    if string.find(label, "elder", 1, true) then lo, hi = 62, 81 end
+    if string.find(label, "young", 1, true) or string.find(label, "youth", 1, true) then lo, hi = 17, 24 end
+    return lo + hash(tostring(uid) .. "#age") % (hi - lo + 1)
+end
+
+function M.personaFits(b, sex, age)
+    if b == nil then return false end
+    if b.sex ~= nil and b.sex ~= sex then return false end -- sex unknown: only backgrounds anyone can have
+    local fit = type(b.key) == "string" and M.personaAgeFit[b.key] or nil
+    if fit ~= nil and tonumber(age) ~= nil and (age < fit[1] or age > fit[2]) then return false end
+    return true
+end
+
+-- weighted, uid-seeded pick among the entries that match who they are (keepCore: prefer this personality core)
+function M.pickPersona(uid, facts, keepCore)
     local d = D()
     if d == nil then return nil end
     local reg, sex, temper = facts.register or "civilian", facts.sex, facts.temper or "seasoned"
@@ -96,8 +121,9 @@ function M.pickPersona(uid, facts)
     local cands, total = {}, 0
     for i, e in ipairs(d.entries) do
         local b, c = d.backgrounds[e.b], d.cores[e.c]
-        if b and c and words(b.regs)[reg] and (b.sex == nil or sex == nil or b.sex == sex) then
+        if b and c and words(b.regs)[reg] and M.personaFits(b, sex, facts.age) then
             local w = 10
+            if keepCore ~= nil and e.c == keepCore then w = w * 50 end
             if string.find(" " .. c.temper .. " ", " " .. temper .. " ", 1, true) then w = w * 3 end
             if c.regs ~= "*" then w = w * 2 end
             if type(c.mods) == "table" and tonumber(c.mods.weight) then w = w * tonumber(c.mods.weight) end -- 0.5.0 rarer dark/unhinged
@@ -109,7 +135,13 @@ function M.pickPersona(uid, facts)
             end
         end
     end
-    if #cands == 0 then -- unknown register: any entry
+    if #cands == 0 then -- unknown register: any entry that fits their sex and age
+        for i, e in ipairs(d.entries) do
+            if M.personaFits(d.backgrounds[e.b], sex, facts.age) then cands[#cands + 1] = { i, 1 } end
+        end
+        total = #cands
+    end
+    if #cands == 0 then -- last resort: any entry
         for i = 1, #d.entries do cands[#cands + 1] = { i, 1 } end
         total = #d.entries
     end
@@ -132,32 +164,78 @@ local function pickFrom(list, seed)
     return list[hash(seed) % #list + 1]
 end
 
--- persona row in ModData: { i = entry index, reg, sex, learned = n bits learned, story = { bits }, src, talks }
-function M.personaOf(uid, record)
-    if not M.personaSettings.enabled or D() == nil then return nil end
-    uid = tostring(uid)
-    local all = bucket("persona")
-    local row = all[uid]
-    if type(row) == "table" and row.i and D().entries[row.i] then return row end
-    record = record or rec(uid)
-    if type(record) ~= "table" then return nil end
-    if record.ghost then return nil end -- 0.5.1.5: never pick a persona from the people book's thin stand-in record
-    local facts = M.personaFacts(record)
-    local i = M.pickPersona(uid, facts)
-    if i == nil then return nil end
-    local d, e = D(), D().entries[i]
+-- the template backstory for an entry (used until the AI writes one)
+local function fallbackFor(uid, i, facts)
+    local d = D()
+    local e = d.entries[i]
     local b = d.backgrounds[e.b]
     local g = groupOf(facts.register)
     local place = pickFrom(d.places, uid .. "#place")
     local before = string.gsub(b.before, "{place}", place)
-    local fallback = {
+    return {
         "Before all this they " .. before .. ".",
         "They " .. pickFrom(d.losses[g] or d.losses["*"], uid .. "#loss") .. ".",
         "They " .. pickFrom(d.survivals[g] or d.survivals["*"], uid .. "#surv") .. ".",
         "Their secret: " .. pickFrom(d.secrets[g] or d.secrets["*"], uid .. "#secret") .. ".",
     }
-    row = { i = i, reg = facts.register, sex = facts.sex, learned = 0, talks = 0, fallback = fallback, story = nil, src = nil }
+end
+
+-- pre-1.0 (Nov 30): an old row whose background doesn't fit the body (a woman's background on a man, a grandmother
+-- of 28) gets a background that fits, same personality core where one fits. Checked once a session per NPC, once
+-- their body has been seen (until then only the age is checked). The bridge is told to write the backstory again
+-- (persona.restory): its saved one was for the wrong person.
+M.personaChecked = M.personaChecked or {}
+function M.personaRecheck(uid, row, record)
+    M.personaChecked[uid] = true
+    local d = D()
+    local e = d and d.entries[row.i] or nil
+    if e == nil then return row end
+    record = record or rec(uid)
+    if type(record) ~= "table" or record.ghost then M.personaChecked[uid] = nowMs() + 10000; return row end
+    local facts = M.personaFacts(record)
+    if facts.bodySex == nil then M.personaChecked[uid] = nowMs() + 10000 end -- look again (every 10 s) till the body is near
+    local age = tonumber(row.age)
+    if age == nil and M.ageOf then pcall(function() age = tonumber(M.ageOf(uid)) end) end -- (stores row.age)
+    age = age or M.baseAge(uid, facts)
+    local sex = facts.bodySex or row.sex or facts.sex
+    if M.personaFits(d.backgrounds[e.b], sex, age) then return row end
+    facts.sex, facts.age = sex, age
+    local i = M.pickPersona(uid, facts, e.c)
+    if i == nil or i == row.i then return row end
+    local fixed = { i = i, reg = facts.register, sex = sex, age = age, learned = tonumber(row.learned) or 0,
+        talks = tonumber(row.talks) or 0, fallback = fallbackFor(uid, i, facts), story = nil, src = nil, restory = true }
+    bucket("persona")[uid] = fixed
+    log("persona: " .. tostring(fn(PA().Names, "of") and PA().Names.of(record) or uid) .. " was " .. tostring(e.label)
+        .. ", didn't fit (" .. tostring(sex) .. ", " .. tostring(age) .. "): now " .. tostring(d.entries[i].label))
+    return fixed
+end
+
+-- persona row in ModData: { i = entry index, reg, sex, age, learned = n bits learned, story = { bits }, src, talks }
+function M.personaOf(uid, record)
+    if not M.personaSettings.enabled or D() == nil then return nil end
+    uid = tostring(uid)
+    local all = bucket("persona")
+    local row = all[uid]
+    if type(row) == "table" and row.i and D().entries[row.i] then
+        local c = M.personaChecked[uid]
+        if c == nil or (type(c) == "number" and nowMs() >= c) then
+            local ok, fixed = pcall(M.personaRecheck, uid, row, record)
+            if ok and type(fixed) == "table" then row = fixed end
+        end
+        return row
+    end
+    record = record or rec(uid)
+    if type(record) ~= "table" then return nil end
+    if record.ghost then return nil end -- 0.5.1.5: never pick a persona from the people book's thin stand-in record
+    local facts = M.personaFacts(record)
+    facts.age = M.baseAge(uid, facts)
+    local i = M.pickPersona(uid, facts)
+    if i == nil then return nil end
+    local e = D().entries[i]
+    row = { i = i, reg = facts.register, sex = facts.sex, age = facts.age, learned = 0, talks = 0,
+        fallback = fallbackFor(uid, i, facts), story = nil, src = nil }
     all[uid] = row
+    if facts.bodySex ~= nil then M.personaChecked[uid] = true end
     log("persona: " .. tostring(fn(PA().Names, "of") and PA().Names.of(record) or uid) .. " is " .. tostring(e.label))
     return row
 end
@@ -239,7 +317,8 @@ table.insert(M.requestExtras, function(req, player, listener, now)
     local share = {}
     for i = 1, math.min(#bits, ({ [0] = 1, [1] = 1, [2] = 3, [3] = 4 })[lvl] or 1) do share[#share + 1] = bits[i] end
     req.persona = { id = row.i, line = line, reveal = lvl, story = table.concat(share, " "),
-        needStory = (row.story == nil) or nil, fallback = row.story == nil and row.fallback or nil }
+        needStory = (row.story == nil) or nil, fallback = row.story == nil and row.fallback or nil,
+        restory = row.restory and true or nil } -- pre-1.0: the bridge's saved backstory was for a persona that didn't fit
 end)
 
 ----------------------------------------------------------------------------------------------------------------
@@ -259,7 +338,7 @@ function M.readPushes()
                 for bit in string.gmatch(rest .. "||", "(.-)||") do if bit ~= "" then parts[#parts + 1] = bit end end
                 local src = table.remove(parts, 1)
                 local row = M.personaOf(uid)
-                if row ~= nil and #parts > 0 then row.story, row.src = parts, src end
+                if row ~= nil and #parts > 0 then row.story, row.src, row.restory = parts, src, nil end
             elseif type(M.pushHandlers) == "table" and type(M.pushHandlers[kind]) == "function" then
                 pcall(M.pushHandlers[kind], uid, rest) -- 0.5.0: voice transcripts etc.
             end

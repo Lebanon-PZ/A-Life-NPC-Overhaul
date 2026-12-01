@@ -292,9 +292,11 @@ class Memory:
         st = data.get("story")
         return st if isinstance(st, dict) and st.get("bits") else None
 
-    def set_story(self, world, uid, bits, src):
+    def set_story(self, world, uid, bits, src, pid=None):
         p, data = self.load(world, uid)
         data["story"] = {"bits": [_one(b, 220) for b in bits if b][:4], "src": src, "ts": int(time.time())}
+        if pid is not None:
+            data["story"]["pid"] = pid  # 0.8.13: the persona it was written for
         self.dirty.add(p)
         self.save(p)
         return data["story"]

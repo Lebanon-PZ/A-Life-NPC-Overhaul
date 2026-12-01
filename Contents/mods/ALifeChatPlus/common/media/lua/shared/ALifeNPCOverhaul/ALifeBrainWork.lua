@@ -22,10 +22,18 @@ local TAG = "[ALifeBrainWork]"
 BR.defaults({
     brainWork = true,      -- the brain's home jobs steer what A-Life has its people do (no more standing around)
     brainWorkBias = 5,     -- how hard (A-Life's own activity scores run about 1..10)
+    brainWorkDefault = true, -- pre-1.0: a group with no brain job yet still leans toward food / supply runs (half weight)
+    brainWakeHold = true,  -- pre-1.0: crews A-Life left standing after an encounter ("hold") get told what to do
+    brainWakeHoldH = 1,    -- ... after this many game hours standing
+    brainWakeTalkTiles = 8, -- ... never while a player is this close (tiles)
 })
 BR.addRows({
     { "brainWork", "Brain: groups' home jobs become real work (food runs, foraging, patrols, fortifying)" },
     { "brainWorkBias", "Brain: how hard jobs steer what they do", { 2, 5, 8, 12 } },
+    { "brainWorkDefault", "Brain: groups with no job yet still go after food and supplies" },
+    { "brainWakeHold", "Brain: crews left standing after an encounter get told what to do" },
+    { "brainWakeHoldH", "Brain: game hours a crew stands before it's told", { 0.5, 1, 3, 6 } },
+    { "brainWakeTalkTiles", "Brain: never while you're this close to them (tiles)", { 4, 8, 15 } },
 })
 
 -- brain job -> A-Life activities it pushes (activity ids from A-Life's ActivityCatalog, 42.20)
@@ -90,9 +98,19 @@ local function uidsOf(list)
     end
     return out
 end
+-- pre-1.0 (Nov 30, Joe: "still idling a lot at start"): a group with no brain job yet (no base of its own, or the
+-- brain hasn't thought today) still has the same needs: it leans toward getting food and supplies, at half weight.
+BR.WORK_DEFAULT = "economy"
+function BR.workBiasOrDefault(uids, jobs, weight)
+    local b = BR.workBias(uids, jobs, weight)
+    if b ~= nil or not BR.flag("brainWorkDefault") or #uids == 0 then return b end
+    local fake = {}
+    for _, uid in ipairs(uids) do fake[tostring(uid)] = BR.WORK_DEFAULT end
+    return BR.workBias(uids, fake, weight / 2)
+end
 local function addBias(ctx, members)
     if type(ctx) ~= "table" or not BR.on() or not BR.flag("brainWork") then return ctx end
-    local b = BR.workBias(uidsOf(members), BR.workJobs(), BR.num("brainWorkBias"))
+    local b = BR.workBiasOrDefault(uidsOf(members), BR.workJobs(), BR.num("brainWorkBias"))
     if b == nil then return ctx end
     ctx.bias = type(ctx.bias) == "table" and ctx.bias or {}
     for k, v in pairs(b) do ctx.bias[k] = (tonumber(ctx.bias[k]) or 0) + v end
@@ -100,6 +118,78 @@ local function addBias(ctx, members)
     return ctx
 end
 BR.workMetrics = BR.workMetrics or { biased = 0 }
+
+-- pre-1.0 (Nov 30): HELD CREWS GET TOLD. A-Life 42.20 (ActivityService.leaveEntry): when an encounter ends, a crew
+-- moves on only if a stable roll per group beats SwitchChance (70); the rest are stamped "hold" and stand at their
+-- spot, and only broken-car crews ever leave a hold (ActivitySwitch, after 10 h). So about a third of the people met
+-- early on stood still for good. The brain now tells a held crew what to do after brainWakeHoldH game hours, through
+-- A-Life's own leaveEntry (forced plan = the job the brain wants; A-Life's planner still picks among its activities
+-- with that push, checks calm, writes the activity). Never while a player is talking-close (brainWakeTalkTiles), never
+-- Jeem residents (Jeem runs their shifts).
+BR.WAKE_TO = { economy = "scavenge", build = "fortify", guard = "patrol_route", clear = "patrol_route" }
+BR.workMetrics.woken = BR.workMetrics.woken or 0
+BR.wakeCheckAt = BR.wakeCheckAt or {}
+local function playersNear(x, y, tiles)
+    if x == nil or y == nil then return false end
+    local list = {}
+    pcall(function()
+        local on = type(getOnlinePlayers) == "function" and getOnlinePlayers() or nil
+        if on ~= nil and on:size() > 0 then for i = 0, on:size() - 1 do list[#list + 1] = on:get(i) end end
+    end)
+    if #list == 0 then pcall(function() for i = 0, 3 do local p = getSpecificPlayer(i); if p ~= nil then list[#list + 1] = p end end end) end
+    for _, p in ipairs(list) do
+        local near = false
+        pcall(function() near = (p:getX() - x) ^ 2 + (p:getY() - y) ^ 2 <= tiles * tiles end)
+        if near then return true end
+    end
+    return false
+end
+-- the activity to wake a held crew into (pure: testable): its members' most common brain job, else food runs
+function BR.wakeTarget(uids, jobs)
+    local counts, best, bestN = {}, nil, 0
+    for _, uid in ipairs(uids) do
+        local j = jobs[tostring(uid)]
+        if j ~= nil and BR.WAKE_TO[j] ~= nil then
+            counts[j] = (counts[j] or 0) + 1
+            if counts[j] > bestN then best, bestN = j, counts[j] end
+        end
+    end
+    return BR.WAKE_TO[best or BR.WORK_DEFAULT]
+end
+-- should this held crew be woken now? (pure apart from the player check)
+function BR.wakeDue(members, hours)
+    local lead = type(members) == "table" and members[1] or nil
+    local mem = type(lead) == "table" and type(lead.memory) == "table" and lead.memory or nil
+    if mem == nil or mem.activityId ~= "hold" then return false end
+    for _, r in ipairs(members) do
+        if type(r) == "table" and type(r.memory) == "table" and type(r.memory.jimmyResident) == "table" then return false end
+    end
+    local hold = mem.activityHold
+    local since = type(hold) == "table" and tonumber(hold.since) or nil
+    if since == nil or hours - since < BR.num("brainWakeHoldH") then return false end
+    local at = type(lead.worldPosition) == "table" and lead.worldPosition or nil
+    if at ~= nil and playersNear(tonumber(at.x), tonumber(at.y), BR.num("brainWakeTalkTiles")) then return false end
+    return true
+end
+function BR.wakeHeld(S, id, hours)
+    if not BR.on() or not BR.flag("brainWork") or not BR.flag("brainWakeHold") then return 0 end
+    local group = type(S.state) == "table" and type(S.state.groups) == "table" and S.state.groups[id] or nil
+    if group == nil or not fn(S, "membersOf") or not fn(S, "leaveEntry") then return 0 end
+    local t = now()
+    if t - (BR.wakeCheckAt[id] or -1e12) < 30000 then return 0 end -- (each group looked at every 30 s at most)
+    BR.wakeCheckAt[id] = t
+    local members = S.membersOf(group)
+    if #members == 0 or not BR.wakeDue(members, hours) then return 0 end
+    if fn(S, "calm") and not S.calm(members) then return 0 end
+    local to = BR.wakeTarget(uidsOf(members), BR.workJobs())
+    local held = { id = "hold", seq = members[1].memory.activitySeq }
+    local moved = S.leaveEntry(id, members, held, { to = to })
+    if moved == 1 then
+        BR.workMetrics.woken = BR.workMetrics.woken + 1
+        BR.log("held crew " .. tostring(id) .. " told to get moving: " .. tostring(to))
+    end
+    return moved
+end
 
 function BR.workInstall()
     local PA = BR.PA()
@@ -110,15 +200,23 @@ function BR.workInstall()
     local b = K.wrap(P, "offlineContext", "BrainWorkOffline", function(orig) return function(squad, ...)
         return addBias(orig(squad, ...), type(squad) == "table" and squad.members or nil)
     end end)
-    return a, b
+    local c = K.wrap(S, "serviceGroup", "BrainWorkWake", function(orig) return function(id, now, ...)
+        local h = 0
+        pcall(function() h = getGameTime():getWorldAgeHours() end)
+        local ok, moved = pcall(BR.wakeHeld, S, id, tonumber(h) or 0)
+        if ok and moved == 1 then return 1 end
+        return orig(id, now, ...)
+    end end)
+    return a, b, c
 end
 
 local Events = ALifeSide.hooks("world", "ALifeBrainWork")
 if type(Events) == "table" and Events.OnGameStart then
     Events.OnGameStart.Add(function()
-        local okI, a, b = pcall(BR.workInstall)
+        local okI, a, b, c = pcall(BR.workInstall)
         print(TAG .. " ready v" .. tostring(ALifeSide.MOD_VERSION) .. ": brain jobs steer A-Life's activities (loaded "
-            .. tostring(okI and a) .. ", off screen " .. tostring(okI and b) .. ", weight " .. tostring(BR.num("brainWorkBias")) .. ")")
+            .. tostring(okI and a) .. ", off screen " .. tostring(okI and b) .. ", held crews woken " .. tostring(okI and c) .. " after "
+            .. tostring(BR.num("brainWakeHoldH")) .. " h, weight " .. tostring(BR.num("brainWorkBias")) .. ")")
     end)
 end
 return BR

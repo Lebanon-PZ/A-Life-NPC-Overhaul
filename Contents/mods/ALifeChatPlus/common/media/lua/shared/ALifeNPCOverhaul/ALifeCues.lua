@@ -24,6 +24,8 @@ U.DEFAULTS = {
     hoverHeadPx = 120,      -- how high over their feet the line sits (screen pixels at normal zoom)
     hoverWheel = true,      -- the same line over whoever the quick wheel is for
     hoverTalkTop = true,    -- the same line at the top of the talk window
+    hoverOneTag = true,     -- pre-1.0: Jeem's hover tag (name, what they're doing) folds into this line: one quiet line, not two boxes
+    hoverTagLines = 1,      -- ... how many of Jeem's extra lines (what they're doing, hurt, hungry) come along (0 = name only)
     partyNeedLow = 25,      -- Party tab: hunger / thirst (0-100) from here = "peckish" / "dry"
     partyNeedBad = 55,      -- = "hungry" / "thirsty"
     partyNeedUrgent = 80,   -- = "starving" / "parched" (red)

@@ -8,7 +8,7 @@ param(
   [double]$MinConfidence = 0.6,
   [switch]$ShowLevel,
   [switch]$Dictation,
-  [string]$LuaDir = (Join-Path $env:USERPROFILE "Zomboid\Lua")
+  [string]$LuaDir = $(if ($env:ALIFE_LUA_DIR) { $env:ALIFE_LUA_DIR } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus")) { Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus" } else { Join-Path $env:USERPROFILE "Zomboid\Lua" })
 )
 $ErrorActionPreference = "Continue"
 $utf8 = New-Object System.Text.UTF8Encoding($false)

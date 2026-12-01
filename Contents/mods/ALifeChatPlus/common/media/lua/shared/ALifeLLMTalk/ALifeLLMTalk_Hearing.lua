@@ -1,6 +1,6 @@
 -- A-Life Talk v3.2: hearing. NPCs know what they could HEAR within earshot, not only what they see.
 --   * Player lines: ProjectALife.Talk.onPlayerText is wrapped (outermost; the original always runs). Every line
---     is stored with its loudness: talk carries settings.talkTiles (14), a shout settings.shoutTiles (32).
+--     is stored with its loudness: talk carries settings.talkTiles (15), a shout settings.shoutTiles (30).
 --     NPCs in range get it as "just said nearby" context even when it wasn't said to them; lines that matter to
 --     them (their name, their group, insults, secrets) go to their memory ("I heard what you said about me").
 --   * NPC lines: every A-Life line (canned replies, ChatterDirector banter, barks) already passes our
@@ -249,6 +249,7 @@ function M.hearPlayer(player, text, loud)
     local now = nowMs()
     local x, y = pos(player)
     local r = loud and M.settings.shoutTiles or M.settings.talkTiles
+    if type(M.whisperTilesFor) == "function" then r = M.whisperTilesFor(player, loud) or r end -- pre-1.0: crouched = a whisper
     M.heardPlayerLast = { text = text, at = now }
     M.lastPlayerLineAt = now
     M.remember({ at = now, player = true, text = text, x = x, y = y, r = r, loud = loud == true })

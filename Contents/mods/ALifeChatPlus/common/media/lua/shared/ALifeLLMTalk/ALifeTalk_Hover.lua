@@ -253,10 +253,85 @@ local function toScreen(x, y, z, pn)
     if ok and sx and sy then return sx, sy, zoom end
     return nil
 end
+-- pre-1.0 (Nov 30, Joe: "these things conflict" / "shouldn't be so intrusive"): Jeem's hover tag (a box with the
+-- name and what they're doing, at once, over the head) and this line both drew over the same head. One cue now: Jeem's
+-- box stays hidden (its T.frame says nothing) and its name + first line ride in this quiet line, after the same rest.
+-- Setting hoverOneTag off = Jeem's box back as it was.
+local function jeemTags()
+    local J = type(ProjectALifeJimmy) == "table" and ProjectALifeJimmy or nil
+    local T = J and J.NpcTags or nil
+    return type(T) == "table" and T or nil
+end
+local function oneTag() return U.setting("hoverOneTag") ~= false and U.setting("hoverCue") ~= false end
+function K.hookJeemTag()
+    if K.jeemHooked then return true end
+    local T = jeemTags()
+    if not fn(T, "frame") then return false end
+    local orig = T.frame
+    T.frame = function(...)
+        if oneTag() then T.pick = nil; return nil end
+        return orig(...)
+    end
+    K.jeemHooked = true
+    return true
+end
+-- Jeem's name (coloured by how they feel about you) and extra lines for someone, or nil
+function K.jeemRows(uid, shell, p)
+    local T = jeemTags()
+    if not oneTag() or not fn(T, "labelOf") then return nil end
+    local ok, entry = pcall(T.labelOf, uid, p, shell, nowMs())
+    if not ok or type(entry) ~= "table" or type(entry.label) ~= "table" then return nil end
+    return entry.label, type(entry.extra) == "table" and entry.extra or {}
+end
+local function rgb(c, d) if type(c) == "table" and tonumber(c[1]) then return c[1], c[2], c[3] end return d[1], d[2], d[3] end
+-- the rows to draw: { text, r, g, b } (nil = nothing)
+function K.rowsFor(uid, shell, p)
+    local rows = {}
+    local label, extra = K.jeemRows(uid, shell, p)
+    local nExtra = math.max(0, math.floor(num("hoverTagLines") or 1))
+    if label ~= nil then
+        local head = tostring(label.text or "")
+        local first = nExtra >= 1 and extra[1] or nil
+        if first ~= nil and type(first.text) == "string" and first.text ~= "" then
+            head = head ~= "" and (head .. " - " .. string.lower(string.sub(first.text, 1, 1)) .. string.sub(first.text, 2)) or first.text
+        end
+        if head ~= "" then
+            local r, g, b = rgb(label.color, U.TONES.plain)
+            rows[#rows + 1] = { head, r, g, b }
+        end
+    end
+    local lines, tone = K.linesFor(uid)
+    if lines ~= nil then
+        local c = U.TONES[tone] or U.TONES.plain
+        for i, line in ipairs(lines) do
+            if i == 1 then rows[#rows + 1] = { line, c[1], c[2], c[3] }
+            else rows[#rows + 1] = { line, U.TONES.plain[1], U.TONES.plain[2], U.TONES.plain[3] } end
+        end
+    end
+    if label ~= nil then
+        for i = 2, math.min(nExtra, #extra) do
+            local x = extra[i]
+            if type(x) == "table" and type(x.text) == "string" and x.text ~= "" then
+                local r, g, b = rgb(x.color, U.TONES.plain)
+                rows[#rows + 1] = { x.text, r, g, b }
+            end
+        end
+    end
+    if #rows == 0 then return nil end
+    return rows
+end
+-- their own speech bubble is up: it carries their name and words, the cue steps aside (a last warning still shows)
+local function speaking(uid)
+    local T = jeemTags()
+    if not fn(T, "speaking") then return false end
+    local ok, v = pcall(T.speaking, uid)
+    return ok and v == true
+end
 local function drawOver(e, p)
     if e == nil or e.shell == nil then return end
-    local lines, tone = K.linesFor(e.uid)
-    if lines == nil then return end
+    if not e.warn and speaking(e.uid) then return end
+    local rows = K.rowsFor(e.uid, e.shell, p)
+    if rows == nil then return end
     local x, y, z = nil, nil, nil
     pcall(function() x, y, z = e.shell:getX(), e.shell:getY(), e.shell:getZ() end)
     if x == nil then return end
@@ -265,15 +340,12 @@ local function drawOver(e, p)
     local tm = getTextManager()
     local fh = 16
     pcall(function() fh = tm:getFontHeight(UIFont.Small) end)
-    local c = U.TONES[tone] or U.TONES.plain
-    local top = sy - num("hoverHeadPx") / (zoom or 1) - #lines * (fh + 1)
-    for i, line in ipairs(lines) do
+    local top = sy - num("hoverHeadPx") / (zoom or 1) - #rows * (fh + 1)
+    for i, row in ipairs(rows) do
         local ly = top + (i - 1) * (fh + 1)
         local a = i == 1 and 0.95 or 0.85
-        local r, g, b = c[1], c[2], c[3]
-        if i > 1 then r, g, b = U.TONES.plain[1], U.TONES.plain[2], U.TONES.plain[3] end
-        tm:DrawStringCentre(UIFont.Small, sx + 1, ly + 1, line, 0, 0, 0, a * 0.8)
-        tm:DrawStringCentre(UIFont.Small, sx, ly, line, r, g, b, a)
+        tm:DrawStringCentre(UIFont.Small, sx + 1, ly + 1, row[1], 0, 0, 0, a * 0.8)
+        tm:DrawStringCentre(UIFont.Small, sx, ly, row[1], row[2], row[3], row[4], a)
     end
 end
 -- the top of the talk window: the same words, one line, above the AI light
@@ -298,6 +370,7 @@ function K.drawTalkTop()
 end
 function K.draw()
     local t = nowMs()
+    if not K.jeemHooked and t - (K.jeemTryAt or -1e12) >= 5000 then K.jeemTryAt = t; pcall(K.hookJeemTag) end
     if t - (K.stepAt or -1e12) >= 100 then K.stepAt = t; K.step(t) end
     local p = playerOf()
     if p == nil then return end
@@ -311,6 +384,7 @@ end
 ----------------------------------------------------------------------------------------------------------------
 function K.install()
     K.hookWhyNot()
+    pcall(K.hookJeemTag)
     -- the quick wheel: R.open finds the shell under the mouse; pin the line on it while the wheel is up
     local R = ALifeRadial
     if not K.wheelHooked and fn(R, "personRing") then
@@ -337,6 +411,8 @@ function K.install()
             { "hoverStickMs", "Hover: the line stays this long after the mouse leaves (ms)", { 800, 1500, 3000 } },
             { "hoverWheel", "Hover line over whoever the quick wheel is for" },
             { "hoverTalkTop", "Hover line at the top of the talk window" },
+            { "hoverOneTag", "Hover: one quiet line with their name and what they're doing (off: Jeem's name box too)" },
+            { "hoverTagLines", "Hover: how many 'what they're doing / hurt / hungry' lines come along", { 0, 1, 2, 3 } },
             { "attackLastWarn", "A last warning before someone attacks you (not after a betrayal, a nemesis, or a killing they saw)" },
             { "attackLastWarnSec", "Last warning: seconds to walk away", { 3, 5, 8, 12 } },
             { "attackLastWarnLeave", "Last warning: tiles further away that count as walking away", { 4, 6, 10 } },
@@ -351,7 +427,7 @@ function K.install()
         for _, k in ipairs({ "attackLastWarn", "attackLastWarnSec", "attackLastWarnLeave", "attackLastWarnNote" }) do
             if M.settingCatOf[k] == nil then M.settingCatOf[k] = "Groups, trade and the world" end
         end
-        for _, k in ipairs({ "hoverCue", "hoverKeyOnly", "hoverDelayMs", "hoverRange", "hoverStickMs", "hoverWheel", "hoverTalkTop" }) do
+        for _, k in ipairs({ "hoverCue", "hoverKeyOnly", "hoverDelayMs", "hoverRange", "hoverStickMs", "hoverWheel", "hoverTalkTop", "hoverOneTag", "hoverTagLines" }) do
             if M.settingCatOf[k] == nil then M.settingCatOf[k] = "Interface and immersion" end
         end
         for _, k in ipairs({ "partyNeedLow", "partyNeedBad", "partyNeedUrgent", "partyAmmoLow" }) do
@@ -363,7 +439,7 @@ function K.install()
     end
     print(TAG .. " ready v" .. K.VERSION .. ": hover cue " .. (U.setting("hoverCue") == false and "OFF" or "on")
         .. (U.setting("hoverKeyOnly") == true and " (key only)" or "") .. ", " .. tostring(num("hoverDelayMs")) .. " ms, "
-        .. tostring(num("hoverRange")) .. " tiles; wheel " .. (K.wheelHooked and "yes" or "no") .. ", refusals " .. (K.whyHooked and "yes" or "no"))
+        .. tostring(num("hoverRange")) .. " tiles; one tag " .. (K.jeemHooked and (U.setting("hoverOneTag") == false and "off" or "on") or "no Jeem tag yet") .. "; wheel " .. (K.wheelHooked and "yes" or "no") .. ", refusals " .. (K.whyHooked and "yes" or "no"))
 end
 if type(Events) == "table" and Events.OnGameStart ~= nil then Events.OnGameStart.Add(function() pcall(K.install) end) end
 if type(Events) == "table" and Events.OnPostUIDraw ~= nil and ALifeHealth and ALifeHealth.add then

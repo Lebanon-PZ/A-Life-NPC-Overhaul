@@ -33,8 +33,22 @@ def zomboid_dir():
     return os.path.join(home or os.path.expanduser("~"), "Zomboid")
 
 
-def lua_dir():
+def legacy_lua_dir():
     return os.path.join(zomboid_dir(), "Lua")
+
+
+def mod_storage_dir():
+    # 42.23+: the game's getFileWriter/getFileReader use Zomboid/mod_storage/<mod id, lower case>
+    return os.path.join(zomboid_dir(), "mod_storage", "alifechatplus")
+
+
+def lua_dir():
+    """Where the game's files are: ALIFE_LUA_DIR (set by the helper), else mod_storage once it exists, else Lua."""
+    env = os.environ.get("ALIFE_LUA_DIR")
+    if env:
+        return env
+    ms = mod_storage_dir()
+    return ms if os.path.isdir(ms) else legacy_lua_dir()
 
 
 def data_dir():

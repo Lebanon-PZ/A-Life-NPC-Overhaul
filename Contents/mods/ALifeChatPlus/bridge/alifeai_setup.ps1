@@ -11,7 +11,7 @@ function Step($t) { Write-Host ""; Write-Host "== $t" -ForegroundColor Cyan }
 # 0.5.1: cloud AI instead of Ollama ("Set up cloud AI.cmd"): no Ollama, no model download
 if ($Cloud) {
   Step "Cloud AI settings"
-  $lua = Join-Path $env:USERPROFILE "Zomboid\Lua"
+  $lua = $(if ($env:ALIFE_LUA_DIR) { $env:ALIFE_LUA_DIR } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus")) { Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus" } else { Join-Path $env:USERPROFILE "Zomboid\Lua" })
   if (-not (Test-Path $lua)) { New-Item -ItemType Directory -Path $lua -Force | Out-Null }
   $cf = Join-Path $lua "alifeai_cloud.txt"
   if (-not (Test-Path $cf)) { Copy-Item (Join-Path $here "cloud_template.txt") $cf; Write-Host "Created $cf" }

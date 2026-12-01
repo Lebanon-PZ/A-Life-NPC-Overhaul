@@ -153,7 +153,7 @@ option ALifeChatPlus.TalkTiles
 	type = integer,
 	min = 5,
 	max = 30,
-	default = 14,
+	default = 15,
 	page = ALifeChatPlus_Talk,
 	translation = ALifeChatPlus_TalkTiles,
 }
@@ -163,7 +163,7 @@ option ALifeChatPlus.ShoutTiles
 	type = integer,
 	min = 10,
 	max = 60,
-	default = 32,
+	default = 30,
 	page = ALifeChatPlus_Talk,
 	translation = ALifeChatPlus_ShoutTiles,
 }

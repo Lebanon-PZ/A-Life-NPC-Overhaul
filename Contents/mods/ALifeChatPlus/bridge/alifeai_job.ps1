@@ -11,7 +11,7 @@
 # checked again here and only ever goes into a JSON body for Ollama.
 param([string]$Action, [string]$Arg = "", [string]$Id = "0", [string]$LuaDir = "")
 $ErrorActionPreference = "Continue"
-$lua = if ($LuaDir) { $LuaDir } else { Join-Path $env:USERPROFILE "Zomboid\Lua" }
+$lua = if ($LuaDir) { $LuaDir } else { $(if ($env:ALIFE_LUA_DIR) { $env:ALIFE_LUA_DIR } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus")) { Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus" } else { Join-Path $env:USERPROFILE "Zomboid\Lua" }) }
 $here = $PSScriptRoot
 $Ollama = if ($env:ALIFEAI_OLLAMA_TEST) { $env:ALIFEAI_OLLAMA_TEST } else { "http://127.0.0.1:11434" }  # test harness only
 $utf8 = New-Object System.Text.UTF8Encoding($false)

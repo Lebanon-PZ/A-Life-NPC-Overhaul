@@ -32,6 +32,10 @@ pre-1.0 (work in progress toward 1.0: multiplayer)
   * Stand-offs (andrer): a crew demanded food from 15-30 tiles off, your answer went nowhere (A-Life hears answers
     within 14 tiles, a shout 25, but calls from 30), they waited and gave up. Answers, typed or picked, now carry
     standoffAnswerTiles (30) while a stand-off with you is on.
+  * AI helper update popup: on the first load after an update that changes the AI helper (bridge protocol), a
+    centred popup says what changed and offers to restart the helper now (the AI tab's own restart). Only on PCs
+    that have used the AI, once per bridge version, skipped when the running bridge is already new. Off with
+    bridgeVersionWarn. Harness: docs/tests/test_bridge_popup.lua (old fails 5, new passes 8).
 
 - Nov 29 2026 (2): LINUX AI + PLAYER2. Harness-tested (old code fails, new passes; Python tests against a fake
   Ollama + fake Player2 app on Windows), not run on a real Linux PC, not played. docs/PLAN-LINUX-P2.md.

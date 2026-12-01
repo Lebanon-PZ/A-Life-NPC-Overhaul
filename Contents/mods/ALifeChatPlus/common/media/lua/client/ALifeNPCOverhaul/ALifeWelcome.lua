@@ -14,7 +14,7 @@ if type(M) ~= "table" then return end
 ALifeWelcome = ALifeWelcome or {}
 local W = ALifeWelcome
 W.VERSION = ALifeSide.MOD_VERSION
-W.IDS = { "welcome", "hoverkey", "noai", "voiceIntro" }
+W.IDS = { "welcome", "hoverkey", "noai", "voiceIntro", "bridge." .. tostring(ALifeLLMTalk.VERSION) }
 W.metrics = W.metrics or { shown = 0 }
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 local function tr(key, english) if type(ALifeTr) == "function" then return ALifeTr("IGUI_ALCP_" .. key, english) end return english end
@@ -122,6 +122,64 @@ function W.voicePopup()
     return true
 end
 
+-- pre-1.0 (Nov 30): AI HELPER UPDATE, once per bridge protocol version (M.VERSION), only on a PC that has used the
+-- AI (the helper's or the bridge's status file exists: the AI is optional, nobody else is told). Skipped when the
+-- running bridge is already new enough. Yes = the AI tab's own "restart" action (the helper restarts the bridges on
+-- the files Steam just updated). Off with bridgeVersionWarn, like the red letter. Remembered in alifeai_ui.txt.
+W.BRIDGE_TEXT = {
+    title = "Update the AI helper",
+    body = "This update changes the AI helper: people now know their own age and sex, and backstories that didn't fit "
+        .. "the person get written again. Steam already has the new files; the helper only needs a restart to use them.",
+    up = "Restart the AI helper now? (A few seconds; people answer again right after.)",
+    down = "The AI helper isn't running right now. Next time you use the AI: A-Life window > AI tab > Restart, or "
+        .. "double-click \"Restart AI helper.cmd\" in the AI folder (Linux: run \"Set up on Linux.txt\" again).",
+}
+local function fileThere(name)
+    local there = false
+    pcall(function()
+        local r = getFileReader(name, false)
+        if r ~= nil then there = r:readLine() ~= nil; r:close() end
+    end)
+    return there
+end
+function W.aiUsedHere() return fileThere("alifeai_status.txt") or fileThere("alifetalk_status.txt") end
+function W.bridgePopup()
+    local id = "bridge." .. tostring(M.VERSION)
+    if seen(id) or (type(M.settings) == "table" and M.settings.bridgeVersionWarn == false) then return false end
+    if not W.aiUsedHere() then return false end
+    local alive = fn(M, "bridgeAlive") and M.bridgeAlive() == true
+    local ver = type(M.status) == "table" and M.status.version or nil
+    if alive and fn(M, "versionOlder") and not M.versionOlder(ver, M.VERSION) then mark(id); return false end -- already new
+    if ISModalRichText == nil or getCore == nil then return false end
+    local up = W.helperUp()
+    local text = " <SIZE:medium> " .. tr("BridgeUpdateTitle", W.BRIDGE_TEXT.title) .. " <LINE> <SIZE:small> "
+        .. tr("BridgeUpdateBody", W.BRIDGE_TEXT.body) .. " <LINE> <LINE> "
+        .. (up and tr("BridgeUpdateUp", W.BRIDGE_TEXT.up) or tr("BridgeUpdateDown", W.BRIDGE_TEXT.down))
+    local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+    local w, h = math.min(560, sw - 40), math.min(260, sh - 40)
+    local sp = type(ALifeSide) == "table" and fn(ALifeSide, "sp") and ALifeSide.sp()
+    local paused = false
+    if sp and fn(M, "momPause") then pcall(M.momPause); paused = true end
+    local ok = pcall(function()
+        local modal = ISModalRichText:new(math.max(0, (sw - w) / 2), math.max(0, (sh - h) / 2), w, h, text, up, nil, function(_, button)
+            if paused and fn(M, "momResume") then pcall(M.momResume) end
+            if up and type(button) == "table" and button.internal == "YES" then
+                local tab = M.aiSetupTab
+                if fn(tab, "send") then pcall(tab.send, "restart") end
+                W.metrics.bridgeRestarts = (W.metrics.bridgeRestarts or 0) + 1
+            end
+        end, 0)
+        modal:initialise(); modal:addToUIManager()
+    end)
+    if not ok then
+        if paused and fn(M, "momResume") then pcall(M.momResume) end
+        return false
+    end
+    mark(id)
+    W.metrics.shown = W.metrics.shown + 1
+    return true
+end
+
 -- the first line typed with the AI off (Main's input log: "AI talk off" / "AI bridge offline")
 W.NOAI = { ["AI talk off"] = true, ["AI bridge offline"] = true }
 function W.onInput(path, why)
@@ -151,9 +209,11 @@ if type(Events) == "table" and Events.OnGameStart then
             if ticks < 3 then return end -- letters and the hub are up by now
             done = true
             pcall(W.firstLook)
-            pcall(W.voicePopup) -- pre-1.0: NPC voices, once
+            -- pre-1.0: one centred popup a load at most: the AI helper update first (it matters), NPC voices next time
+            local okB, shownB = pcall(W.bridgePopup)
+            if not (okB and shownB) then pcall(W.voicePopup) end -- pre-1.0: NPC voices, once
         end
         Events.EveryOneMinute.Add(look)
     end)
 end
-print("[ALifeWelcome] ready " .. W.VERSION .. ": first-steps letter, hover key + AI-off tips, NPC voices popup (once each)")
+print("[ALifeWelcome] ready " .. W.VERSION .. ": first-steps letter, hover key + AI-off tips, NPC voices popup (once each), AI helper update popup (once per bridge " .. tostring(M.VERSION) .. ")")

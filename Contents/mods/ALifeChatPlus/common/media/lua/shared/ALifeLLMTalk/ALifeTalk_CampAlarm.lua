@@ -400,8 +400,8 @@ M.cpActs.alPostsClear = function() local a = M.alData(); for i = #a.posts, 1, -1
 function M.alRender()
     if not M.cpShow or type(addAreaHighlight) ~= "function" then return end
     local a = M.alData()
-    for _, p in ipairs(a.posts) do addAreaHighlight(p.x, p.y, p.x + 1, p.y + 1, p.z, 1, 0.25, 0.2, 0.7) end
-    if a.safe then addAreaHighlight(a.safe.x, a.safe.y, a.safe.x + 1, a.safe.y + 1, a.safe.z, 0.6, 0.4, 1, 0.7) end
+    for _, p in ipairs(a.posts) do ALifeView.area(p.x, p.y, p.x + 1, p.y + 1, p.z, 1, 0.25, 0.2, 0.7) end
+    if a.safe then ALifeView.area(a.safe.x, a.safe.y, a.safe.x + 1, a.safe.y + 1, a.safe.z, 0.6, 0.4, 1, 0.7) end
 end
 
 ----------------------------------------------------------------------------------------------------------------

@@ -215,7 +215,7 @@ function A.hookRender()
         return function(...)
             local r = orig(...)
             if M.cpShow and type(addAreaHighlight) == "function" then
-                for _, a in ipairs(A.store().rects) do addAreaHighlight(a.x1, a.y1, a.x2 + 1, a.y2 + 1, a.z or 0, 0.4, 0.4, 1, 0.18) end
+                for _, a in ipairs(A.store().rects) do ALifeView.area(a.x1, a.y1, a.x2 + 1, a.y2 + 1, a.z or 0, 0.4, 0.4, 1, 0.18) end
             end
             return r
         end

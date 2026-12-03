@@ -41,7 +41,7 @@ do
     put("Relationships and feelings", { "personaMods", "emotions", "darkPersonas", "bonds", "romance", "npcLove", "betrayal", "nemesis",
         "grudges", "changeOverTime", "habits", "bondTiers", "bondLikes", "reputation", "repNewLife", "rumors", "promises", "dreams", "sharedPast",
         "likesSaidOnly", "fixApology", "keepKnown", "offscreenLives", "worldReactions", "activity", "notes" })
-    put("Party and orders", { "party", "partyCap", "partyMax", "partyFree", "capBeds", "capFood", "capWater", "capTrust", "capSeats", "commands", "aiCommands", "cmdBaseReach", "cmdMapTrust", "thirstPerH", "wakeReach", "wakeHours", "teachHours", "teachXp", "teachReach", "teachGapH", "siphonMinutes", "siphonGiveUpMin", "keepEngineMin", "guardTiles", "playerOrders", "partyOwn", "ownBehaviour", "partyWordsStrict", "partyRides",
+    put("Party and orders", { "party", "partyCap", "partyMax", "partyFree", "capBeds", "capFood", "capWater", "capTrust", "capSeats", "commands", "aiCommands", "cmdBaseReach", "cmdMapTrust", "thirstPerH", "wakeReach", "wakeHours", "teachHours", "teachXp", "teachReach", "teachGapH", "siphonMinutes", "siphonGiveUpMin", "keepEngineMin", "guardTiles", "guardDaily", "guardRoam", "playerOrders", "partyOwn", "ownBehaviour", "partyWordsStrict", "partyRides",
         "partySecondCar", "alifeCompanionLink", "recruiting" })
     put("Your camp and base", { "settlers", "baseParty", "alifeBase", "residentHold", "baseRepair", "jeemAware", "jeemBase", "eventLog",
         "seasons", "foodScanRadius", "foodScanFloors", "foodScanMax", "foodGuessPerHead" })

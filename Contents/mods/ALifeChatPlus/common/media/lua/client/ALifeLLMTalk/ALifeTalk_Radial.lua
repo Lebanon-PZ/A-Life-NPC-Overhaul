@@ -262,7 +262,24 @@ function R.whereFor(playerObj, near)
     local cell = getCell()
     local z = math.floor(playerObj:getZ())
     local sq = nil
-    if not near and not isPad(playerNum) and playerNum == 0 then
+    local V = ALifeView
+    local in3D = not near and type(V) == "table" and fn(V, "in3D") and V.in3D()
+    if in3D then
+        -- Viewpoint 3D: whoever you look at, else the spot you look at (the iso mouse maths is wrong there)
+        local H = ALifeHover
+        local list = type(H) == "table" and H.near or nil
+        if (type(list) ~= "table" or #list == 0) and fn(H, "scan") then pcall(function() list = H.scan(playerObj) end) end
+        if fn(V, "lookAt") then
+            local okL, e = pcall(V.lookAt, list, playerObj)
+            if okL and type(e) == "table" and e.shell ~= nil then pcall(function() sq = e.shell:getSquare() end) end
+        end
+        if sq == nil and fn(V, "lookPoint") then
+            local okP, lx, ly, lz = pcall(V.lookPoint)
+            if okP and lx ~= nil and (lx - playerObj:getX()) ^ 2 + (ly - playerObj:getY()) ^ 2 <= 30 * 30 then
+                pcall(function() sq = cell:getGridSquare(math.floor(lx), math.floor(ly), math.floor(lz + 0.01)) end)
+            end
+        end
+    elseif not near and not isPad(playerNum) and playerNum == 0 then
         pcall(function()
             local wx, wy = ISCoordConversion.ToWorld(getMouseXScaled(), getMouseYScaled(), z)
             sq = cell:getGridSquare(math.floor(wx), math.floor(wy), z)
@@ -521,6 +538,7 @@ if type(PZAPI) == "table" and type(PZAPI.ModOptions) == "table" and fn(PZAPI.Mod
         R.talkKeyOpt = o:addKeyBind("talkKey", "Talk to the nearest person", 0, "Opens the talk window with the closest A-Life person (a few tiles). Press again to close it.") -- 0.8.12
         R.repeatKeyOpt = o:addKeyBind("repeatOrderKey", "Repeat last order", 0, "Gives your last order again to the same people. Spots ('hold there') are worked out again from where you are.") -- 0.8.12
         R.campMarksKeyOpt = o:addKeyBind("campMarksKey", "Camp markings show / hide", 0, "Shows or hides your camp's floor markings (patrol points, drop points, posts, work zones...). Point at one to read what it is.") -- pre-1.0 fancy UI
+        R.lookOrderKeyOpt = o:addKeyBind("lookOrderKey", "Viewpoint 3D: order where you look", 0, "In Project Viewpoint's 3D view: look at one of your people and press to pick them (again to drop); look at a spot and press to send the picked ones there. Shift = hold there, Ctrl = watch there.") -- pre-1.0 Dec 1
         R.hoverKeyOpt = o:addKeyBind("hoverKey", "Hover: read people", 0, "With 'hover line only while the key is held' on (A-Life Settings): hold this and point at someone to see how they are toward you.") -- 0.8.12
     end)
 end

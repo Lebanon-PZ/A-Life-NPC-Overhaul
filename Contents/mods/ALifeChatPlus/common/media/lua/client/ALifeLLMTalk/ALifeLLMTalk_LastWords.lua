@@ -202,12 +202,13 @@ if ISUIElement ~= nil then
         if x ~= nil then self.wx, self.wy, self.wz = x, y, z end -- follows while they still move, stays at the corpse
         if self.wx == nil then self:kill(); return end
         -- 0.5.1.6: "A and f() or nil" kept only the first return value: sy was nil -> an error every frame (Java stack dumps, FPS)
-        local sx, sy = nil, nil
-        if M.worldToScreen then sx, sy = M.worldToScreen(self.wx, self.wy, self.wz, 0) end
+        local sx, sy, vz = nil, nil, nil
+        if M.worldToScreen then sx, sy, vz = M.worldToScreen(self.wx, self.wy, self.wz, 0) end
         if sx == nil or sy == nil then self:setVisible(false); return end
         self:setVisible(true)
         local zoom = 1
         pcall(function() zoom = getCore():getZoom(0) end)
+        if vz ~= nil then zoom = vz end -- Viewpoint 3D
         local tm = getTextManager()
         local font = UIFont.Small
         local w = 120

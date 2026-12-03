@@ -756,7 +756,7 @@ function M.psycheTick()
         pcall(M.installPsycheHooks)
         M.detectMods()
         log("optional mods found: " .. (M.compat._list ~= "" and M.compat._list or "none"))
-        if not M.compat.patch then log("note: ALifeTalkPatch is not enabled - shelter, orders, recruit following and betrayal actions stay off") end
+        if not M.compat.patch and type(ALifeTalkPatch) ~= "table" then log("note: ALifeTalkPatch is not enabled - shelter, orders, recruit following and betrayal actions stay off") end
     end
     if tickN % 300 == 150 then pcall(M.lifeTick) end
 end

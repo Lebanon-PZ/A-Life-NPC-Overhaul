@@ -1,0 +1,5 @@
+A-LIFE NPC OVERHAUL - VIEWPOINT
+
+1.0.0 (Dec 1 2026)
+- First version. A-Life NPC Overhaul's over-head text, icons and popups show in Project Viewpoint's first and third
+  person views, placed by Viewpoint's speech camera. Signed (ZombieBuddy ZBS). Checked against Viewpoint 0.1.7.

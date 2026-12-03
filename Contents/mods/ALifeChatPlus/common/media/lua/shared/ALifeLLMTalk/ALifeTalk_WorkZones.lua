@@ -1274,16 +1274,16 @@ M.wzShow = false
 function M.wzRender()
     if type(addAreaHighlight) ~= "function" then return end
     local pick = M.wzSel
-    if pick and pick.area == nil and pick.x then addAreaHighlight(pick.x, pick.y, pick.x + 1, pick.y + 1, pick.z, 1, 0.8, 0.2, 0.6) end
-    if pick and pick.area then local a = pick.area; addAreaHighlight(a.x1, a.y1, a.x2 + 1, a.y2 + 1, a.z, 1, 0.8, 0.2, 0.35) end
+    if pick and pick.area == nil and pick.x then ALifeView.area(pick.x, pick.y, pick.x + 1, pick.y + 1, pick.z, 1, 0.8, 0.2, 0.6) end
+    if pick and pick.area then local a = pick.area; ALifeView.area(a.x1, a.y1, a.x2 + 1, a.y2 + 1, a.z, 1, 0.8, 0.2, 0.35) end
     if not M.wzShow then return end
     for _, zn in pairs(M.wzData().zones) do
         if type(zn) == "table" then
-            if zn.active then addAreaHighlight(zn.x1, zn.y1, zn.x2 + 1, zn.y2 + 1, zn.z, 0.4, 0.8, 0.4, 0.3)
-            else addAreaHighlight(zn.x1, zn.y1, zn.x2 + 1, zn.y2 + 1, zn.z, 0.6, 0.6, 0.6, 0.25) end
+            if zn.active then ALifeView.area(zn.x1, zn.y1, zn.x2 + 1, zn.y2 + 1, zn.z, 0.4, 0.8, 0.4, 0.3)
+            else ALifeView.area(zn.x1, zn.y1, zn.x2 + 1, zn.y2 + 1, zn.z, 0.6, 0.6, 0.6, 0.25) end
             local r, g = 0.9, 0.9
             if zn.drop.kind == "burn" then g = 0.4 end
-            addAreaHighlight(zn.drop.x, zn.drop.y, zn.drop.x + 1, zn.drop.y + 1, zn.drop.z, r, g, 0.2, 0.6)
+            ALifeView.area(zn.drop.x, zn.drop.y, zn.drop.x + 1, zn.drop.y + 1, zn.drop.z, r, g, 0.2, 0.6)
         end
     end
 end

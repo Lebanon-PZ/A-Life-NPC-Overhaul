@@ -19,7 +19,11 @@ M.popups = {}
 function M.worldToScreen(x, y, z, playerNum)
     playerNum = playerNum or 0
     local sx, sy = nil, nil
-    if type(ALifeView) == "table" and ALifeView.in3D() then return nil, nil end -- iso maths is wrong in Viewpoint 3D
+    -- Viewpoint 3D: its camera (companion mod) or hide. 3rd value = zoom that keeps the head offsets right there.
+    if type(ALifeView) == "table" and ALifeView.screen then
+        local a, b, c = ALifeView.screen(x, y, z)
+        if a ~= false then return a, b, c end
+    end
     if type(isoToScreenX) == "function" and type(isoToScreenY) == "function" then
         pcall(function() sx, sy = isoToScreenX(playerNum, x, y, z), isoToScreenY(playerNum, x, y, z) end)
     end
@@ -61,10 +65,11 @@ function P:prerender()
     local x, y, z = nil, nil, nil
     pcall(function() x, y, z = self.shell:getX(), self.shell:getY(), self.shell:getZ() end)
     if x == nil then self:kill(); return end
-    local sx, sy = M.worldToScreen(x, y, z, 0)
+    local sx, sy, vz = M.worldToScreen(x, y, z, 0)
     if sx == nil then self:setVisible(false); return end
     local zoom = 1
     pcall(function() zoom = getCore():getZoom(0) end)
+    if vz ~= nil then zoom = vz end -- Viewpoint 3D
     local rise = M.popupSettings.risePx * (age / life)
     self:setX(sx - self.width / 2)
     self:setY(sy - 150 / zoom - rise - (self.stack or 0) * 36)

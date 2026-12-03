@@ -211,8 +211,17 @@ function K.step(t)
     local held = keyOnly and keyHeld()
     local e = nil
     if not keyOnly or held then
-        local mx, my = K.mouseWorld(p)
-        if mx then e = K.pick(mx, my, K.near) end
+        local V = ALifeView
+        if type(V) == "table" and type(V.in3D) == "function" and V.in3D() then
+            -- Viewpoint 3D: whoever you look at (the iso mouse maths is wrong there); nobody = no line
+            if type(V.lookAt) == "function" then
+                local okL, le = pcall(V.lookAt, K.near, p, num("hoverRange"))
+                if okL then e = le end
+            end
+        else
+            local mx, my = K.mouseWorld(p)
+            if mx then e = K.pick(mx, my, K.near) end
+        end
     end
     if e then
         if K.cand == nil or K.cand.uid ~= e.uid then K.cand = { uid = e.uid, shell = e.shell, since = t }; K.ask(e.uid) end
@@ -243,7 +252,10 @@ end
 -- drawing
 ----------------------------------------------------------------------------------------------------------------
 local function toScreen(x, y, z, pn)
-    if type(ALifeView) == "table" and ALifeView.in3D() then return nil end -- iso maths is wrong in Viewpoint 3D
+    if type(ALifeView) == "table" and ALifeView.screen then -- Viewpoint 3D: its camera (companion mod) or hide
+        local a, b, c = ALifeView.screen(x, y, z)
+        if a ~= false then return a, b, c end
+    end
     local ok, sx, sy, zoom = pcall(function()
         local zm = getCore():getZoom(pn)
         local wx = IsoUtils.XToScreen(x, y, z, 0) - IsoCamera.getOffX()
@@ -327,10 +339,31 @@ local function speaking(uid)
     local ok, v = pcall(T.speaking, uid)
     return ok and v == true
 end
-local function drawOver(e, p)
+-- Viewpoint 3D: the keys that act on who you look at ("T talk  G wheel"), only the bound ones
+local function keyName(opt)
+    if opt == nil or not fn(opt, "getValue") then return nil end
+    local ok, k = pcall(opt.getValue, opt)
+    if not ok or k == nil or k == 0 then return nil end
+    local okN, name = pcall(function() return Keyboard.getKeyName(k) end)
+    if okN and name ~= nil and tostring(name) ~= "" then return tostring(name) end
+    return nil
+end
+function K.lookPrompt()
+    local R = ALifeRadial
+    if type(R) ~= "table" then return nil end
+    local parts = {}
+    local t = keyName(R.talkKeyOpt)
+    if t then parts[#parts + 1] = t .. " talk" end
+    local w = keyName(R.keyOpt)
+    if w then parts[#parts + 1] = w .. " wheel" end
+    if #parts == 0 then return nil end
+    return table.concat(parts, "   ")
+end
+local function drawOver(e, p, looked)
     if e == nil or e.shell == nil then return end
     if not e.warn and speaking(e.uid) then return end
     local rows = K.rowsFor(e.uid, e.shell, p)
+    -- (3D: the keys show under the crosshair instead, ALifeFxView; K.lookPrompt kept for other callers)
     if rows == nil then return end
     local x, y, z = nil, nil, nil
     pcall(function() x, y, z = e.shell:getX(), e.shell:getY(), e.shell:getZ() end)
@@ -374,7 +407,12 @@ function K.draw()
     if t - (K.stepAt or -1e12) >= 100 then K.stepAt = t; K.step(t) end
     local p = playerOf()
     if p == nil then return end
-    if K.shown then drawOver(K.shown, p) end
+    local looked = false
+    if K.shown and type(ALifeView) == "table" and type(ALifeView.in3D) == "function" then
+        local okV, on = pcall(ALifeView.in3D)
+        looked = okV and on == true
+    end
+    if K.shown then drawOver(K.shown, p, looked) end
     if K.pinned and (K.shown == nil or K.shown.uid ~= K.pinned.uid) then drawOver(K.pinned, p) end
     K.drawTalkTop()
 end

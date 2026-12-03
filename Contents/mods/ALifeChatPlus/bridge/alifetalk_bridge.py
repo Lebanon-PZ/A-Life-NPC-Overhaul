@@ -67,7 +67,20 @@ def default_dir():
         return env
     home = os.environ.get("USERPROFILE") or os.path.expanduser("~")
     ms = os.path.join(home, "Zomboid", "mod_storage", "alifechatplus")  # 42.23+ game files
-    return ms if os.path.isdir(ms) else os.path.join(home, "Zomboid", "Lua")
+    lua = os.path.join(home, "Zomboid", "Lua")
+    if not os.path.isdir(ms):
+        return lua
+
+    def wrote(d):  # the folder the game wrote to last wins (leftover mod_storage after going back to 42.22)
+        n = 0.0
+        for f in ("ALifeChatPlus_health.txt", "alifetalk_settings.txt", "alifetalk_request.json", "alifeai_ui.txt",
+                  "alifeai_where.txt"):
+            try:
+                n = max(n, os.path.getmtime(os.path.join(d, f)))
+            except OSError:
+                pass
+        return n
+    return ms if wrote(ms) >= wrote(lua) else lua
 
 
 # 0.8.2 part 2: THE AI PICKS THE COMMAND. When the player talks to one of their own people and no command words

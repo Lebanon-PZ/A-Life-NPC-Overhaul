@@ -8,7 +8,7 @@ param(
   [double]$MinConfidence = 0.6,
   [switch]$ShowLevel,
   [switch]$Dictation,
-  [string]$LuaDir = $(if ($env:ALIFE_LUA_DIR) { $env:ALIFE_LUA_DIR } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus")) { Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus" } else { Join-Path $env:USERPROFILE "Zomboid\Lua" })
+  [string]$LuaDir = $(& { if ($env:ALIFE_LUA_DIR) { return $env:ALIFE_LUA_DIR }; $z = Join-Path $env:USERPROFILE "Zomboid"; $l = Join-Path $z "Lua"; $m = Join-Path $z "mod_storage\alifechatplus"; if (-not (Test-Path -LiteralPath $m)) { return $l }; $t = { param($d) $n = [datetime]::MinValue; foreach ($f in "ALifeChatPlus_health.txt","alifetalk_settings.txt","alifetalk_request.json","alifeai_ui.txt","alifeai_where.txt") { $p = Join-Path $d $f; if (Test-Path -LiteralPath $p) { $w = (Get-Item -LiteralPath $p).LastWriteTimeUtc; if ($w -gt $n) { $n = $w } } }; $n }; if ((& $t $m) -ge (& $t $l)) { $m } else { $l } })
 )
 $ErrorActionPreference = "Continue"
 $utf8 = New-Object System.Text.UTF8Encoding($false)

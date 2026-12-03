@@ -29,6 +29,8 @@ local function setting(key, default)
     end
 end
 setting("activityLog", true)
+setting("guardDaily", true) -- Dec 2: Jeem guards on post may do Daily life...
+setting("guardRoam", 3)     -- ...but never further than this (tiles) from their post
 
 local function PA() return type(ProjectALife) == "table" and ProjectALife or nil end
 local function fn(t, name) return type(t) == "table" and type(t[name]) == "function" end
@@ -277,6 +279,59 @@ function M.findWindowNear(l)
     return best
 end
 
+-- Dec 2 (Discord: guards looping): a running activity pauses A-Life's step, so Jeem can't hold the post. A Jeem guard
+-- (Mover.lua postSpot: held target = garrisonPost) therefore only does things on or around the post.
+M.guardNever = { sleep = true, rest = true, barricade = true }
+M.guardStroll = { guard = true, watch = true, pace = true, smoke = true }
+function M.guardPostOf(record)
+    local m = type(record) == "table" and type(record.memory) == "table" and record.memory or nil
+    if m == nil or type(m.jimmyResident) ~= "table" or m.jimmyTargetHold ~= true then return nil end
+    local t, p = m.jimmyTarget, m.garrisonPost
+    if type(t) ~= "table" or type(p) ~= "table" or tonumber(t.x) == nil or tonumber(p.x) == nil then return nil end
+    local x, y, z = math.floor(p.x), math.floor(p.y), math.floor(tonumber(p.z) or 0)
+    if math.floor(t.x) ~= x or math.floor(t.y) ~= y or math.floor(tonumber(t.z) or 0) ~= z then return nil end
+    return { x = x, y = y, z = z }
+end
+local function guardRoam() return math.max(0, tonumber(M.settings.guardRoam) or 3) end
+local function inLeash(post, x, y, z, slack)
+    local r = guardRoam() + (slack or 0)
+    return math.floor(z or 0) == post.z and (math.floor(x) - post.x) ^ 2 + (math.floor(y) - post.y) ^ 2 <= r * r
+end
+-- why this guard can't do this now (nil = fine, or not a guard)
+function M.guardRefuses(l, kind)
+    local post = M.guardPostOf(l.record)
+    if post == nil then return nil end
+    if M.settings.guardDaily == false then return "on guard" end
+    if M.guardNever[kind] then return "on guard: no " .. kind end
+    local x, y, z = pos(l.shell)
+    if x == nil or not inLeash(post, x, y, z, 1) then return "walking to their post" end
+    return nil
+end
+local function roomAt(x, y, z)
+    local ok, room = pcall(function() return getCell():getGridSquare(x, y, z):getRoom() end)
+    if ok then return room, true end
+    return nil, false
+end
+-- an open tile around the post, same room as the post (or both outdoors). Needs Jeem's own standable test.
+function M.guardSpot(post, seed)
+    local J = type(ProjectALifeJimmy) == "table" and ProjectALifeJimmy or nil
+    if not fn(J, "standable") then return nil end
+    local home, okHome = roomAt(post.x, post.y, post.z)
+    if not okHome then return nil end
+    local r, list = math.floor(guardRoam()), {}
+    for dx = -r, r do
+        for dy = -r, r do
+            local x, y = post.x + dx, post.y + dy
+            if (dx ~= 0 or dy ~= 0) and inLeash(post, x, y, post.z) then
+                local room, ok = roomAt(x, y, post.z)
+                if ok and room == home and J.standable(x, y, post.z, true) then list[#list + 1] = { x = x, y = y, z = post.z } end
+            end
+        end
+    end
+    if #list == 0 then return nil end
+    return pick(list, seed)
+end
+
 M.actBoarded = {}
 function M.startActivity(l, kind, now, opts)
     opts = opts or {}
@@ -284,21 +339,26 @@ function M.startActivity(l, kind, now, opts)
     local def = M.actCatalog[kind]
     if P == nil or not fn(P, "activityStart") or def == nil then return false, "no_patch" end
     local uid = tostring(l.record.uid)
+    local refused = M.guardRefuses(l, kind)
+    if refused then skipped(uid, refused); return false, "guard" end
+    local post = M.guardPostOf(l.record)
+    local function reach(x, y, z) return post == nil or inLeash(post, x, y, z) end
     local spec = { kind = kind, ms = def.ms, preset = def.preset }
     if def.bed then
         local bed = M.findBedNear(l)
-        if bed then spec.anchor = bed else spec.preset = def.alt or spec.preset end
+        if bed and reach(bed.x, bed.y, bed.z) then spec.anchor = bed else spec.preset = def.alt or spec.preset end
     elseif def.seat then
         local seat = M.findSeatNear(l, now)
-        if seat then
+        if seat and reach(seat.sx or seat.x, seat.sy or seat.y, seat.z) then
             spec.anchor = { x = seat.sx or math.floor(seat.x), y = seat.sy or math.floor(seat.y), z = seat.z or 0 }
             spec.seat = seat
             pcall(PA().SeatApi.claim, seat, l.shell, now)
         else spec.preset = def.alt or "sit_ground" end
     elseif def.window then
         local w = M.findWindowNear(l)
-        if w then spec.anchor = w end
+        if w and reach(w.x, w.y, w.z) then spec.anchor = w end
     end
+    if post and spec.anchor == nil and M.guardStroll[kind] then spec.anchor = M.guardSpot(post, uid .. "#post#" .. now) end
     if def.care then
         local c = M.climate()
         spec.care = { night = c.night, board = true }
@@ -316,7 +376,9 @@ function M.startActivity(l, kind, now, opts)
         or (def.window and spec.anchor and "at a window") or (spec.anchor and "at a spot") or "right here") .. ", pose "
         .. tostring(spec.preset or "none") .. ", " .. math.floor(def.ms / 60000) .. " min, "
         .. (why == "owned" and "patch drives them (A-Life step paused)" or "A-Life hold order") .. ")")
-    M.activities[uid] = { kind = kind, words = def.words, untilMs = now + def.ms, startMs = now, partner = opts.partner }
+    local at = spec.anchor
+    if at == nil then local sx, sy, sz = pos(l.shell); if sx then at = { x = sx, y = sy, z = sz or 0 } end end
+    M.activities[uid] = { at = at, kind = kind, words = def.words, untilMs = now + def.ms, startMs = now, partner = opts.partner }
     if M.logInteraction and (hash(uid .. kind .. math.floor(now / 3600000)) % 4 == 0) then pcall(M.logInteraction, uid, "Started " .. def.words, nil, nil, "event") end
     -- an ambient line now and then
     if def.line and (hash(uid .. now) % 100) < 22 and M.say then
@@ -384,6 +446,18 @@ function M.actSummary(now)
     M.actLog(line)
     return line
 end
+-- a shift started / the post moved while they were busy: drop it, Jeem takes them back
+function M.guardEnded(uid, a)
+    local pa = PA()
+    local r = fn(pa and pa.ActorRegistry, "read") and pa.ActorRegistry.read(uid) or nil
+    local post = M.guardPostOf(r)
+    if post == nil then return false end
+    if M.settings.guardDaily ~= false and not M.guardNever[a.kind]
+        and (a.at == nil or inLeash(post, a.at.x, a.at.y, a.at.z, 1)) then return false end
+    local P = patch()
+    if fn(P, "activityStop") then P.activityStop(uid, "guard duty") end
+    return true
+end
 function M.activityTick(now)
     if M.settings.activity == false or not M.worldHere() then return end
     local P = patch()
@@ -395,6 +469,9 @@ function M.activityTick(now)
     local live = 0
     for uid, a in pairs(M.activities) do
         if type(P.acts) == "table" and P.acts[uid] == nil then
+            M.activities[uid] = nil
+            M.actRestUntil[uid] = now + M.actCfg.restMs
+        elseif M.guardEnded(uid, a) then
             M.activities[uid] = nil
             M.actRestUntil[uid] = now + M.actCfg.restMs
         else

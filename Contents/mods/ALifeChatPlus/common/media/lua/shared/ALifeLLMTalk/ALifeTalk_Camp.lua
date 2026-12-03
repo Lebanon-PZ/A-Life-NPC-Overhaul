@@ -1711,21 +1711,21 @@ end
 function M.cpRender()
     if type(addAreaHighlight) ~= "function" then return end
     local sel = M.cpSel
-    if sel then addAreaHighlight(sel.x, sel.y, sel.x + 1, sel.y + 1, sel.z, 0.3, 0.6, 1, 0.6) end
+    if sel then ALifeView.area(sel.x, sel.y, sel.x + 1, sel.y + 1, sel.z, 0.3, 0.6, 1, 0.6) end
     if not M.cpShow then return end
     local d = M.cpData()
-    for _, p in ipairs(d.patrol) do addAreaHighlight(p.x, p.y, p.x + 1, p.y + 1, p.z, 1, 0.5, 0.2, 0.6) end
+    for _, p in ipairs(d.patrol) do ALifeView.area(p.x, p.y, p.x + 1, p.y + 1, p.z, 1, 0.5, 0.2, 0.6) end
     local fw = type(d.farm) == "table" and d.farm.water or nil
-    if fw then addAreaHighlight(fw.x, fw.y, fw.x + 1, fw.y + 1, fw.z or 0, 0.2, 0.6, 1, 0.7) end
+    if fw then ALifeView.area(fw.x, fw.y, fw.x + 1, fw.y + 1, fw.z or 0, 0.2, 0.6, 1, 0.7) end
     local fdp = type(d.fort) == "table" and d.fort.depot or nil
-    if fdp then addAreaHighlight(fdp.x, fdp.y, fdp.x + 1, fdp.y + 1, fdp.z or 0, 0.9, 0.8, 0.3, 0.6) end
-    for _, a in ipairs(d.areas) do addAreaHighlight(a.x1, a.y1, a.x2 + 1, a.y2 + 1, a.z, 0.3, 0.6, 1, 0.25) end
+    if fdp then ALifeView.area(fdp.x, fdp.y, fdp.x + 1, fdp.y + 1, fdp.z or 0, 0.9, 0.8, 0.3, 0.6) end
+    for _, a in ipairs(d.areas) do ALifeView.area(a.x1, a.y1, a.x2 + 1, a.y2 + 1, a.z, 0.3, 0.6, 1, 0.25) end
     for _, f in ipairs(M.cpMarks or {}) do
         local okK, list = pcall(f)
-        if okK and type(list) == "table" then for _, m in ipairs(list) do local p = m[1]; addAreaHighlight(p.x, p.y, p.x + 1, p.y + 1, p.z or 0, m[2], m[3], m[4], 0.7) end end
+        if okK and type(list) == "table" then for _, m in ipairs(list) do local p = m[1]; ALifeView.area(p.x, p.y, p.x + 1, p.y + 1, p.z or 0, m[2], m[3], m[4], 0.7) end end
     end
     for _, list in pairs(d.drops) do
-        for _, p in ipairs(list) do addAreaHighlight(p.x, p.y, p.x + 1, p.y + 1, p.z, 0.3, 1, 0.6, 0.6) end
+        for _, p in ipairs(list) do ALifeView.area(p.x, p.y, p.x + 1, p.y + 1, p.z, 0.3, 1, 0.6, 0.6) end
     end
 end
 

@@ -122,7 +122,21 @@ function K.talkNearest(player)
         local okW, win = pcall(WT.window)
         if okW and win ~= nil then pcall(function() win:close() end); return true end
     end
-    local n = K.nearest(player)
+    local n = nil
+    -- Viewpoint 3D: whoever you look at (within viewLookTiles), else the nearest as before
+    local V = ALifeView
+    if type(V) == "table" and fn(V, "in3D") and fn(V, "lookAt") and V.in3D() then
+        local H = ALifeHover
+        local list = type(H) == "table" and H.near or nil
+        if (type(list) ~= "table" or #list == 0) and fn(H, "scan") then pcall(function() list = H.scan(player) end) end
+        local okL, e = pcall(V.lookAt, list, player)
+        if okL and type(e) == "table" and e.shell ~= nil then
+            local sq = nil
+            pcall(function() sq = e.shell:getSquare() end)
+            if sq ~= nil then n = { sq = sq, shell = e.shell, uid = e.uid } end
+        end
+    end
+    n = n or K.nearest(player)
     if n == nil then halo(player, tr("NobodyNear", "Nobody close enough to talk to.")); return false end
     local R = ALifeRadial
     if not fn(R, "capture") or not fn(R, "run") then return false end

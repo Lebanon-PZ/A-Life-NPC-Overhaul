@@ -1,0 +1,12 @@
+name=A-Life NPC Overhaul - Viewpoint add-on
+id=ALifeNPCOverhaulViewpoint
+author=Lebanon
+modversion=1.0.0
+versionMin=42.21.0
+require=\ALifeChatPlus,\Viewpoint,\ZombieBuddy
+loadModAfter=\ALifeChatPlus,\Viewpoint
+javaJarFile=media/java/client/ALifeNPCOverhaulViewpoint.jar
+javaPkgName=alifenpcoverhaul.viewpoint
+ZBVersionMin=2.3.0
+poster=poster.png
+description=Optional. Enable only if you use Project Viewpoint (needs ZombieBuddy). Shows A-Life NPC Overhaul's over-head text, icons, popups and camp markings in Viewpoint's first and third person views; without it they hide while 3D is on. Client only. Java (ZombieBuddy): ZombieBuddy asks you to allow it the first time.

@@ -86,6 +86,8 @@ end
 function A.paint(layer, now)
     local mode = K.num("edgeArrows", 2)
     if mode <= 0 then return end
+    -- Viewpoint 3D: screen-edge arrows mean nothing there; the compass strip (ALifeFxView) shows the same people
+    if type(ALifeView) == "table" and type(ALifeView.in3D) == "function" and ALifeView.in3D() then return end
     local p = you()
     if p == nil then return end
     local pn, px, py, pz = 0, nil, nil, 0

@@ -76,7 +76,10 @@ function K.approach(cur, target, dtMs, ms)
 end
 -- world -> screen (UI pixels) for player pn; nil when the game can't say
 function K.toScreen(x, y, z, pn)
-    if type(ALifeView) == "table" and ALifeView.in3D() then return nil end -- iso maths is wrong in Viewpoint 3D
+    if type(ALifeView) == "table" and ALifeView.screen then -- Viewpoint 3D: its camera (companion mod) or hide
+        local a, b, c = ALifeView.screen(x, y, z)
+        if a ~= false then return a, b, c end
+    end
     local ok, sx, sy, zoom = pcall(function()
         local zm = getCore():getZoom(pn or 0)
         local wx = IsoUtils.XToScreen(x, y, z, 0) - IsoCamera.getOffX()

@@ -188,8 +188,11 @@ function X.step(layer, now)
     pcall(function() pn = p:getPlayerNum(); pz = math.floor(p:getZ()) end)
     local mx, my = 0, 0
     pcall(function() mx, my = getMouseX(), getMouseY() end)
-    local isDown = middle()
     local rows = X.people(now)
+    -- Viewpoint 3D: the middle button is Viewpoint's (cursor lock) and the iso mouse maths is wrong; orders go by the
+    -- "order where you look" key there (X.lookKey)
+    if type(ALifeView) == "table" and fn(ALifeView, "in3D") and ALifeView.in3D() then X.down, X.drag = false, nil; return end
+    local isDown = middle()
     if isDown and not X.down then
         X.down = true
         X.drag = { x0 = mx, y0 = my, x1 = mx, y1 = my, moved = false }
@@ -245,7 +248,7 @@ function X.paint(layer, now)
                 if sh and outline then pcall(function() sh:setOutlineHighlight(true); sh:setOutlineHighlightCol(0.47, 0.67, 0.75, 1) end)
                 elseif sh then pcall(function() sh:setOutlineHighlight(false) end) end
                 if type(addAreaHighlightForPlayer) == "function" then
-                    pcall(addAreaHighlightForPlayer, pn, math.floor(x), math.floor(y), math.floor(x) + 1, math.floor(y) + 1, math.floor(z), 0.47, 0.67, 0.75, 0.55)
+                    pcall(ALifeView.area, math.floor(x), math.floor(y), math.floor(x) + 1, math.floor(y) + 1, math.floor(z), 0.47, 0.67, 0.75, 0.55, pn)
                 end
                 local sx, sy, zoom = K.toScreen(x, y, z, pn)
                 if sx then
@@ -261,11 +264,70 @@ function X.paint(layer, now)
         local age = now - mk.at
         if age > 1500 then X.mark = nil
         elseif type(addAreaHighlightForPlayer) == "function" then
-            pcall(addAreaHighlightForPlayer, pn, math.floor(mk.x), math.floor(mk.y), math.floor(mk.x) + 1, math.floor(mk.y) + 1, math.floor(mk.z or 0), 0.84, 0.70, 0.38, 0.7 * (1 - age / 1500))
+            pcall(ALifeView.area, math.floor(mk.x), math.floor(mk.y), math.floor(mk.x) + 1, math.floor(mk.y) + 1, math.floor(mk.z or 0), 0.84, 0.70, 0.38, 0.7 * (1 - age / 1500), pn)
         end
     end
 end
 K.paint("rts", X.paint)
+
+-- Viewpoint 3D (pre-1.0 Dec 1): one key. Look at one of your people = pick / drop them; look at a spot = the picked
+-- ones go there (Shift: hold there, Ctrl: watch there; one of the dead or a hostile there: attack, people with you only)
+X.LOOK_REACH = 40
+local function halo(p, text) if p then pcall(function() p:setHaloNote(tostring(text), 220, 200, 140, 250) end) end end
+function X.lookKey(p, shift, ctrl)
+    local V = ALifeView
+    if p == nil or type(V) ~= "table" or not fn(V, "in3D") or not V.in3D() then return nil end
+    if not K.on("rtsOn") then return nil end
+    local now = K.nowMs()
+    local rows = X.people(now)
+    local list = {}
+    for _, r in ipairs(rows) do
+        local x, y, z, sh = X.posOf(r)
+        if sh ~= nil then list[#list + 1] = { uid = tostring(r.uid), shell = sh } end
+    end
+    local okL, e = pcall(V.lookAt, list, p, X.LOOK_REACH)
+    if okL and type(e) == "table" then
+        local on = not X.sel[e.uid]
+        X.select(e.uid, on)
+        return on and "picked" or "dropped"
+    end
+    if X.selN == 0 then halo(p, "Look at one of your people first."); return "none" end
+    local okP, lx, ly, lz = pcall(V.lookPoint)
+    if not okP or lx == nil then return "nowhere" end
+    local px, py = p:getX(), p:getY()
+    if (lx - px) ^ 2 + (ly - py) ^ 2 > X.LOOK_REACH * X.LOOK_REACH then halo(p, "Too far."); return "far" end
+    local z = math.floor(lz + 0.01)
+    local spot = X.spotAt(lx, ly, z)
+    local allRes = true
+    for uid in pairs(X.sel) do if not X.isResident(uid) then allRes = false end end
+    local id = "go"
+    if shift then id = "hold" elseif ctrl then id = "watch" elseif spot.threat and not allRes then id = "attack" end
+    local n = X.send(id, spot)
+    local o = ALifeRTS and ALifeRTS.ORDERS[id]
+    if n > 0 and o then halo(p, o.label .. (n > 1 and (" (" .. n .. ")") or "")) end
+    return id
+end
+local function keyOf(opt)
+    if opt == nil or not fn(opt, "getValue") then return nil end
+    local ok, k = pcall(opt.getValue, opt)
+    if ok and k ~= nil and k ~= 0 then return k end
+    return nil
+end
+if Events and Events.OnKeyStartPressed and not X._lookHooked then
+    X._lookHooked = true
+    Events.OnKeyStartPressed.Add(function(key)
+        local R = ALifeRadial
+        if type(R) ~= "table" or key ~= keyOf(R.lookOrderKeyOpt) then return end
+        local typing = false
+        pcall(function() typing = ISChat.instance ~= nil and ISChat.instance.focused == true end)
+        if typing then return end
+        local p = you()
+        local shift, ctrl = false, false
+        pcall(function() shift = isShiftKeyDown() == true; ctrl = isCtrlKeyDown() == true end)
+        local ok, err = pcall(X.lookKey, p, shift, ctrl)
+        if not ok then print("[ALifeFxRTS] look order failed: " .. tostring(err)) end
+    end)
+end
 
 -- Esc drops the selection
 if Events and Events.OnKeyPressed and not X._keyHooked then

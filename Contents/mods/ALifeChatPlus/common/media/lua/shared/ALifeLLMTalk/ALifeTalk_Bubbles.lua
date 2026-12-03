@@ -116,6 +116,17 @@ function K.prune()
     if scrolled then pcall(function() tab:setYScroll(-10000) end) end
 end
 
+-- pre-1.0 (Dec 1): in Viewpoint 3D every NPC line goes out as the game's over-head speech, even with plainBubbles off.
+-- Viewpoint draws that speech over the head itself; A-Life's bubble cards are placed with iso maths (wrong in 3D).
+-- Setting viewPlainSpeech (ALifeView).
+function K.speech3D()
+    local V = ALifeView
+    if type(V) ~= "table" or type(V.in3D) ~= "function" then return false end
+    if type(V.get) == "function" and V.get("viewPlainSpeech") == false then return false end
+    local ok, on = pcall(V.in3D)
+    return ok and on == true
+end
+
 function K.install()
     if K.installed then return true end
     local pa = type(ProjectALife) == "table" and ProjectALife or nil
@@ -132,7 +143,7 @@ function K.install()
             text = res
             skip = true
         end
-        if M.settings.plainBubbles ~= false and type(text) == "string" and type(pa.Speech.aboardHeli) == "function" and pa.Speech.aboardHeli(shell) ~= true then
+        if (M.settings.plainBubbles ~= false or K.speech3D()) and type(text) == "string" and type(pa.Speech.aboardHeli) == "function" and pa.Speech.aboardHeli(shell) ~= true then
             local ok, res = pcall(K.plain, shell, text, color, kind, uid)
             if ok and res == true then return true end
         end

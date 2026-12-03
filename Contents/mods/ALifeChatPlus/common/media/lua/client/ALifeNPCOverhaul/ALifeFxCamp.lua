@@ -117,7 +117,19 @@ function C.paint(layer, now)
     local mx, my = 0, 0
     pcall(function() mx, my = getMouseX(), getMouseY() end)
     local wx, wy = nil, nil
-    pcall(function() wx, wy = screenToIsoX(pn, mx, my, z), screenToIsoY(pn, mx, my, z) end)
+    local V = ALifeView
+    if type(V) == "table" and fn(V, "in3D") and V.in3D() then
+        -- Viewpoint 3D: the tile the crosshair (or the free mouse) lands on; the label sits under the crosshair
+        local okP, lx, ly, lz = pcall(V.lookPoint)
+        if not okP or lx == nil then return end
+        wx, wy, z = lx, ly, math.floor(lz + 0.01)
+        local s = V.viewState and V.viewState() or nil
+        local free = false
+        pcall(function() free = s ~= nil and s.cursorCaptured == false end)
+        if not free then mx, my = layer.width / 2, layer.height / 2 end
+    else
+        pcall(function() wx, wy = screenToIsoX(pn, mx, my, z), screenToIsoY(pn, mx, my, z) end)
+    end
     if wx == nil then return end
     local label = C.labelAt(C.list, math.floor(wx), math.floor(wy), z)
     if label == nil then return end

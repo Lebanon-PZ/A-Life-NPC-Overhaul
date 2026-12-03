@@ -809,6 +809,8 @@
   "IGUI_ALCP_Set_journal": "Journal: Places shows what you've learned (and from whom), not live numbers",
   "IGUI_ALCP_Set_keepEngineMin": "Keep the engine running: minutes it stays on after they get out",
   "IGUI_ALCP_Set_guardTiles": "Guard post: how far (tiles) a guard goes after the dead from their spot (A-Life: 8)",
+  "IGUI_ALCP_Set_guardDaily": "Guard post: guards may still do Daily life (smoke, grieve, watch...) without leaving their post",
+  "IGUI_ALCP_Set_guardRoam": "Guard post: how far (tiles) from the post a guard may wander during Daily life (0 = stay put)",
   "IGUI_ALCP_Set_keepKnown": "Keep NPCs you know (no culling, same identity)",
   "IGUI_ALCP_Set_lastStand": "Last stand: people who'd want you alive drop you instead of killing you",
   "IGUI_ALCP_Set_lastStandHealth": "Last stand: you go down at this much health",

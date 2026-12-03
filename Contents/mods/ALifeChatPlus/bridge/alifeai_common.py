@@ -48,7 +48,24 @@ def lua_dir():
     if env:
         return env
     ms = mod_storage_dir()
-    return ms if os.path.isdir(ms) else legacy_lua_dir()
+    if not os.path.isdir(ms):
+        return legacy_lua_dir()
+    # the folder the game wrote to last wins (a leftover mod_storage after going back to 42.22)
+    return ms if game_wrote(ms) >= game_wrote(legacy_lua_dir()) else legacy_lua_dir()
+
+
+GAME_MARKERS = ("ALifeChatPlus_health.txt", "alifetalk_settings.txt", "alifetalk_request.json", "alifeai_ui.txt",
+                "alifeai_where.txt")
+
+
+def game_wrote(d):
+    n = 0.0
+    for f in GAME_MARKERS:
+        try:
+            n = max(n, os.path.getmtime(os.path.join(d, f)))
+        except OSError:
+            pass
+    return n
 
 
 def data_dir():

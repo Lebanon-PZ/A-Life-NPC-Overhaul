@@ -2,6 +2,61 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 2 2026: Guards looping off their post (Discord). Daily life could take a Jeem guard (A-Life's step pauses while
+  an activity runs, so Jeem couldn't hold the post) and walk them to a bed, seat or window. Guards now only do it on
+  post, within "guardRoam" tiles (3): spots further off are ignored, smoke / pace / watch / guard stroll inside the
+  radius (same room), no sleep / rest / barricade, nothing while walking to the post, and a shift starting mid-activity
+  ends it. Switch "guardDaily" off = guards never. Harness-tested (docs/tests/test_guard_daily.lua), not played.
+- Dec 1 2026: Clean Slate Start (new first sandbox page "NPC Overhaul: 0. Spawns", off by default). NPCs
+  start the way you do: the clothes on their back. A-Life's faction loadouts are not issued (guns, ammo, bottomless
+  ammo, attachments, extra items, medkits, pocket loot, gear that grows with the days); bullet-stopping vests/helmets
+  and packs come off uniforms (switches CleanSlateArmor / CleanSlateBags keep them). Vanilla Starter Kit on = the
+  player's kit (school bag worn, baseball bat, hammer, water bottle, crisps). Real gear they find later is kept
+  (A-Life's checkpoint). Traders keep their stock. Hooks:
+  ProfileHydrator.plan / medicalKitFor / ensurePocketLoot (ALifeCleanSlate.lua). Harness-tested
+  (docs/tests/test_cleanslate.lua: old fails 25, new passes 44 SP + MP server; MP client hooks nothing), not played.
+- Dec 1 2026: Spawn groups, same sandbox page, unrelated to Clean Slate, every setting defaults to A-Life's own.
+  Group range: "Smallest group" / "Biggest group" (SpawnGroupMin / SpawnGroupMax, 0 = A-Life's 4 / 6; e.g. 5 and 8)
+  and "Groups grow every 30 days" (SpawnGroupGrowth, people added to both ends per 30 world days). A faction A-Life
+  wrote bigger keeps its range. A-Life's own "Group size" percent (Population_PartyPercent, default 125) still scales
+  encounter groups on top.
+  "Bigger groups more often" (SpawnBigGroups 0-100, default 0): group sizes stay A-Life's, the pick leans to the big
+  end of each range, small crews (1-3) too: about half of A-Life's factions only travel in those. "Loners"
+  (SpawnLonerPct, default 100): A-Life's lone odds x this percent, only for factions that can spawn groups (small-crew-
+  only factions would never spawn otherwise). Still inside A-Life's group ceiling and population budget. Hooks PartyPolicy.config / choose (ALifeSpawnGroups.lua). Same test file (56 pass, old fails 29).
+- Dec 1 2026: AI helper follows the folder the game wrote to last (Zomboid\Lua vs mod_storage\alifechatplus). A
+  leftover mod_storage folder from 42.23 kept the bridge on the wrong folder after going back to 42.22: no replies.
+- Dec 1 2026: Viewpoint 3D overlays. With the new optional sub-mod "A-Life NPC Overhaul - Viewpoint add-on" (ships in
+  this Workshop item, own entry in the mod list; signed ZombieBuddy Java, client only) the hover line, head icons, opinion popups, last words, order names and sign text
+  sit over heads in Project Viewpoint's first/third person views, placed by Viewpoint's own speech camera, sized by
+  distance. Without the companion they hide in 3D as before. ALifeView.screen / project3D. Harness-tested
+  (docs/tests/test_viewpoint_java.lua: old fails, new passes 16; Java reflection checked against Viewpoint 0.1.7's jar,
+  signature checked with ZombieBuddy's own verifier), not played.
+- Dec 1 2026: Viewpoint 3D defaults (Joe "1-4"). Harness-tested (docs/tests/test_viewpoint_look.lua: old fails, new
+  passes 26; whole-mod side load 71/71), not played.
+  * Look at someone = they are who it's for: the hover line (only the one you look at), the talk key and the quick
+    wheel. Uses Viewpoint's own crosshair (Viewpoint.Addons.viewState, no companion needed); a wall in between =
+    nobody; with the mouse free, whoever stands where it points. The hover line names the bound keys ("T talk").
+    Wheel on nobody = the spot you look at. Settings: viewLook, viewLookTiles.
+  * NPC lines go out as the game's over-head speech in 3D, even with plainBubbles off: Viewpoint draws it like all
+    other speech (A-Life's cards are placed with iso maths). Setting: viewPlainSpeech.
+  * Floor markings (camp, work zones, areas, order spots) drawn on the floor in 3D with Viewpoint's camera
+    (addAreaHighlight isn't drawn there). Needs the companion. No depth, so faint, near only. Point at a mark to
+    read it works with the crosshair. Settings: viewMarks, viewMarksTiles. ALifeView.area / ALifeFxView.
+- Dec 1 2026: Viewpoint 3D extras (Joe "do all"). Harness-tested (docs/tests/test_viewpoint_more.lua: old fails, new
+  passes 31; all fancy UI suites + side load green), not played. Plan + what's not done: docs/PLAN-VIEWPOINT.md.
+  * Key prompt under the crosshair while you look at someone ("[T] Talk  [G] Wheel"; none bound: where to bind them),
+    and one letter the first time you're in 3D with neither key bound. Aiming at someone on your side: their
+    "With you." line there too. Replaces the key hint in the hover line. Setting: viewPrompt.
+  * Compass strip at the top in 3D with your people (left / right of where you look, the one ahead named) instead of
+    the screen-edge arrows. Setting: viewCompass.
+  * "Order where you look" key (Options > Mods, unbound): look at one of your people = pick / drop; look at a spot =
+    go there (Shift hold, Ctrl watch, one of the dead or a hostile there = attack). Middle-mouse RTS is off in 3D
+    (Viewpoint's cursor key).
+  * People notice your eyes: stare at someone close for 5 s or aim at someone who isn't hostile for 1 s and they turn
+    to you and say something (wary: "What're you looking at?", friend: "Whoa, whoa. It's me!"). Words only. Settings:
+    lookReact, lookStareSec, lookStareTiles, lookAimSec, lookReactMin.
+
 - Nov 30 2026: FIXES (Joe, andrer). Harness-tested (docs/tests/test_fix_nov30.lua: old code fails 15, new passes 24;
   bridge checked in Python), not played.
   * NPCs too touchy about yelling. A-Life counted every shout near a wary or neutral group as a strike (shout key,

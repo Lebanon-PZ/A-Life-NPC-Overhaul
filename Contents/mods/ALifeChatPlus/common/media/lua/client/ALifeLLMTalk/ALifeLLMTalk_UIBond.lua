@@ -197,6 +197,8 @@ local newRows = {
     { "siphonGiveUpMin", "Siphon that car: minutes before they give up getting there", { 60, 90, 180 } }, -- 0.8.3
     { "keepEngineMin", "Keep the engine running: minutes it stays on after they get out", { 30, 60, 120 } }, -- 0.8.3
     { "guardTiles", "Guard post: how far (tiles) a guard goes after the dead from their spot (A-Life: 8)", { 8, 14, 20, 30 } },
+    { "guardDaily", "Guard post: guards may still do Daily life (smoke, grieve, watch...) without leaving their post" }, -- Dec 2
+    { "guardRoam", "Guard post: how far (tiles) from the post a guard may wander during Daily life (0 = stay put)", { 0, 1, 3, 5, 8 } },
     { "talkWants", "They ask you for things (food, water, medicine, ammo) and remember if you bring it" }, -- 0.8.3 step 10
     { "askThanks", "When you bring what they asked for: how much more they like you", { 2, 4, 8 } }, -- 0.8.3 step 10
     { "askDays", "How many days they wait for what they asked for", { 1, 2, 4 } }, -- 0.8.3 step 10

@@ -6,7 +6,20 @@ $here = $PSScriptRoot
 # only read as a fallback there. $lua = where the game's files are now (checked every loop), $logs = our logs (fixed).
 $logs = Join-Path $env:USERPROFILE "Zomboid\Lua"
 $modStore = Join-Path $env:USERPROFILE "Zomboid\mod_storage\alifechatplus"
-function LuaNow { if (Test-Path -LiteralPath $script:modStore) { return $script:modStore } else { return $script:logs } }
+# the folder the game wrote to last wins: a leftover mod_storage folder (42.23 played once, then back to 42.22 for
+# Viewpoint) must not pull the bridges away from the game's real files
+function GameWrote([string]$d) {
+  $n = [datetime]::MinValue
+  foreach ($f in "ALifeChatPlus_health.txt", "alifetalk_settings.txt", "alifetalk_request.json", "alifeai_ui.txt", "alifeai_where.txt") {
+    $p = Join-Path $d $f
+    if (Test-Path -LiteralPath $p) { try { $w = (Get-Item -LiteralPath $p).LastWriteTimeUtc; if ($w -gt $n) { $n = $w } } catch {} }
+  }
+  return $n
+}
+function LuaNow {
+  if (-not (Test-Path -LiteralPath $script:modStore)) { return $script:logs }
+  if ((GameWrote $script:modStore) -ge (GameWrote $script:logs)) { return $script:modStore } else { return $script:logs }
+}
 try { if (-not (Test-Path -LiteralPath $logs)) { New-Item -ItemType Directory -Force -Path $logs | Out-Null } } catch {}
 $lua = LuaNow
 $env:ALIFE_LUA_DIR = $lua

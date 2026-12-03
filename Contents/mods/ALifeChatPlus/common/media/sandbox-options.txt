@@ -1,5 +1,79 @@
 VERSION = 1,
 
+option ALifeChatPlus.CleanSlate
+{
+	type = boolean,
+	default = false,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_CleanSlate,
+}
+
+option ALifeChatPlus.CleanSlateArmor
+{
+	type = boolean,
+	default = false,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_CleanSlateArmor,
+}
+
+option ALifeChatPlus.CleanSlateBags
+{
+	type = boolean,
+	default = false,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_CleanSlateBags,
+}
+
+option ALifeChatPlus.SpawnGroupMin
+{
+	type = integer,
+	min = 0,
+	max = 24,
+	default = 0,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_SpawnGroupMin,
+}
+
+option ALifeChatPlus.SpawnGroupMax
+{
+	type = integer,
+	min = 0,
+	max = 24,
+	default = 0,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_SpawnGroupMax,
+}
+
+option ALifeChatPlus.SpawnGroupGrowth
+{
+	type = integer,
+	min = 0,
+	max = 10,
+	default = 0,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_SpawnGroupGrowth,
+}
+
+option ALifeChatPlus.SpawnBigGroups
+{
+	type = integer,
+	min = 0,
+	max = 100,
+	default = 0,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_SpawnBigGroups,
+}
+
+option ALifeChatPlus.SpawnLonerPct
+{
+	type = integer,
+	min = 0,
+	max = 100,
+	default = 100,
+	page = ALifeChatPlus_Start,
+	translation = ALifeChatPlus_SpawnLonerPct,
+}
+
 option ALifeChatPlus.Immersive
 {
 	type = boolean,

@@ -60,6 +60,10 @@ function M.ownResidentTick(now)
             local k = P.owner(uid)
             if M.settings.residentHold == false or M.settings.ownBehaviour == false then
                 if k == "resident" then P.release(uid, "setting off") end
+            elseif s.jeem then -- Dec 4: a Jeem resident (the settler list mirrors Jeem since the merge) is Jeem's: a "resident"
+                -- claim skips A-Life's decision step, so Jeem's posts / jobs / shifts and our camp modules never ran and the
+                -- patch just walked them round the base centre ("NPCs not doing their tasks, random paths, stuck on a tile")
+                if k == "resident" then P.release(uid, "Jeem resident: Jeem runs their day") end
             elseif s.away ~= nil then -- 0.5.1.8: on leave (travelling in your party): the party owns them, never the base
                 if k == "resident" then P.release(uid, "travelling with the player") end
             elseif k == nil or k == "resident" then

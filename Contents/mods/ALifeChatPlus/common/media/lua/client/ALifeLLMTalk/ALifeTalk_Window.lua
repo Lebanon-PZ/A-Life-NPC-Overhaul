@@ -247,6 +247,9 @@ function HP:close()
 end
 local function page(className, title, tipId, tipText)
     local P = HP:derive(className)
+    -- Dec 4: derive() makes no global; add-ons (ALifeFxWeb, ALifeFxTimeline) find page classes here by name
+    M.pageClasses = type(M.pageClasses) == "table" and M.pageClasses or {}
+    M.pageClasses[className] = P
     P.tipId, P.tipText = tipId, tipText
     P.pageTitle = title
     function P:new() return HP.new(self, title) end

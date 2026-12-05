@@ -285,7 +285,34 @@ function R.hookKeys(pa)
     end)
 end
 
-R.HOOKS = { "options", "inBase", "carInfo", "fuelSources", "depart", "offlineEnabled", "createCar", "keys" }
+-- Dec 4 (Rundown / Andrei / Ruse: "NPCs never drive", "in a car, stuck, not moving"): A-Life 1.5.x added clean-ups that
+-- run whenever its NPC-cars switch reads off, and ALifeAirspace makes it read off: vehoff_unseat (DrivingLifecycle:
+-- every NPC car with a crew seated or a drive running is emptied and the drive ended, once it stands still with nobody
+-- within 60 tiles) and vehoff_cleanup_all (CarSweep "cars" mode: leftover NPC cars retired, i.e. removed). Both
+-- default on, so every real-car trip car life started was ended or its car deleted. With real cars on, those two
+-- read A-Life's own switch (our gate open); no made-up car exists to clean up, since every spawn path stays shut.
+function R.hookCleanup(pa)
+    local L = pa.DrivingLifecycle
+    if type(L) == "table" then
+        wrap(L, "vehoffOn", "vehoffOn", function(orig)
+            return function(...)
+                if R.active() then return open(orig, ...) end
+                return orig(...)
+            end
+        end)
+    end
+    local Sw = pa.CarSweep
+    if type(Sw) == "table" then
+        wrap(Sw, "offMode", "sweepOff", function(orig)
+            return function(...)
+                if R.active() then return open(orig, ...) end
+                return orig(...)
+            end
+        end)
+    end
+end
+
+R.HOOKS = { "options", "inBase", "carInfo", "fuelSources", "depart", "offlineEnabled", "createCar", "keys", "vehoffOn", "sweepOff" }
 function R.install()
     local pa = PA()
     if pa == nil then return 0, R.HOOKS end
@@ -295,9 +322,12 @@ function R.install()
     pcall(require, "ProjectALife/Driving/ALifeCarLifeActions")
     pcall(require, "ProjectALife/Driving/ALifeCarOfflineServer")
     pcall(require, "ProjectALife/Driving/ALifeVehicleArrivalKeys")
+    pcall(require, "ProjectALife/Driving/ALifeDrivingLifecycleServer")
+    pcall(require, "ProjectALife/Driving/ALifeCarSweepServer")
     R.hookCarLife(pa)
     R.hookOffline(pa)
     R.hookKeys(pa)
+    R.hookCleanup(pa)
     local n, missing = 0, {}
     for _, h in ipairs(R.HOOKS) do if R.hooked[h] then n = n + 1 else missing[#missing + 1] = h end end
     return n, missing

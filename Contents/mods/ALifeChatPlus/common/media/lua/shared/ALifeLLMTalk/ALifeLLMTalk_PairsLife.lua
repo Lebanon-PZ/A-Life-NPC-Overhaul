@@ -34,7 +34,15 @@ local function clamp(v, lo, hi) if v < lo then return lo elseif v > hi then retu
 local function rec(uid) local pa = PA(); return pa and fn(pa.ActorRegistry, "read") and pa.ActorRegistry.read(tostring(uid)) or nil end
 local function nameOf(r) local pa = PA(); return (r and fn(pa.Names, "of") and pa.Names.of(r)) or "someone" end
 local function shellOf(uid) local pa = PA(); local s = nil; pcall(function() s = pa.Talk.shellFor(tostring(uid)) end); return s end
-local function posOf(sh) local x, y, z = nil, nil, nil; pcall(function() x, y, z = sh:getX(), sh:getY(), sh:getZ() end); return x, y, z end
+-- (nil guard first: pcall still logs a full stack trace in Kahlua; on a dedicated server there is no "you")
+local function posOf(sh) if sh == nil then return nil end; local x, y, z = nil, nil, nil; pcall(function() x, y, z = sh:getX(), sh:getY(), sh:getZ() end); return x, y, z end
+-- the players whose surroundings count: SP / MP client the local one; MP server every online player (Dec 4: before, a
+-- server had none, so pairs life never ran there and logged a stack trace every 10 minutes)
+local function bondPlayers()
+    if ALifeSide.mpServer() then return ALifeSide.online() end
+    local p = ALifeSide.you()
+    return p ~= nil and { p } or {}
+end
 
 M.pairHours = hours
 M.bondCfg = {
@@ -216,14 +224,16 @@ end
 
 -- the loaded NPCs (bounded)
 function M.bondLoaded()
-    local pa = PA()
-    local out = {}
-    local player = ALifeSide.you()
-    local px, py, pz = posOf(player)
-    if px ~= nil and M.nearbyNpcs then
-        for _, l in ipairs(M.nearbyNpcs(px, py, pz, 70)) do
-            if #out >= M.bondCfg.maxLoaded then break end
-            out[#out + 1] = l
+    local out, seen = {}, {}
+    if not M.nearbyNpcs then return out end
+    for _, player in ipairs(bondPlayers()) do
+        local px, py, pz = posOf(player)
+        if px ~= nil then
+            for _, l in ipairs(M.nearbyNpcs(px, py, pz, 70)) do
+                if #out >= M.bondCfg.maxLoaded then return out end
+                local uid = type(l) == "table" and type(l.record) == "table" and tostring(l.record.uid) or nil
+                if uid ~= nil and not seen[uid] then seen[uid] = true; out[#out + 1] = l end
+            end
         end
     end
     return out
@@ -347,13 +357,14 @@ function M.bondTen()
             end
         end
     end
-    -- the player keeping company (silent, capped)
-    local player = ALifeSide.you()
-    local px, py = posOf(player)
-    if player and px and M.origAdjust then
+    -- the player keeping company (silent, capped); MP server: whoever is next to them
+    local players = bondPlayers()
+    if #players > 0 and M.origAdjust then
         for _, l in ipairs(list) do
             local x, y = posOf(l.shell)
-            if x and (x - px) ^ 2 + (y - py) ^ 2 <= c.togetherTiles ^ 2 then
+            local player = x and (ALifeSide.mpServer() and ALifeSide.nearest(x, y, c.togetherTiles) or players[1]) or nil
+            local px, py = posOf(player)
+            if x and px and (x - px) ^ 2 + (y - py) ^ 2 <= c.togetherTiles ^ 2 then
                 local pt = bucket("ptie")[tostring(l.record.uid)] or {}
                 bucket("ptie")[tostring(l.record.uid)] = pt
                 pt.lt = h

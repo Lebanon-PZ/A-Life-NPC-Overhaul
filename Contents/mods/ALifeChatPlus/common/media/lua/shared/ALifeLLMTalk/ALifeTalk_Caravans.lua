@@ -317,6 +317,10 @@ end
 local WAIT = { night = true, nobody_home = true, busy = true, cooldown = true, day_cap = true, crowded = true, alife_trader = true,
     too_early = true, raided = true, visiting = true, no_spot = true }
 M.cvCfg.waitH = 48
+-- (declared here: cvTick below reads them; they were declared further down, so cvTick read two nil globals and a Jeem
+-- error at the gate became "attempt to call nil" instead of the one-time switch-off)
+local broken = false
+local fail
 -- every ten minutes: trips that got there try to arrive; goods walking home land
 function M.cvTick()
     if broken then return end
@@ -419,8 +423,7 @@ function M.cvSendHome(record)
 end
 
 M._alcpHooks = M._alcpHooks or {}
-local broken = false
-local function fail(where, err)
+function fail(where, err) -- (assigns the local declared above cvTick)
     if broken then return end
     broken = true
     print("[ALifeCaravans] " .. where .. " failed, caravans use Jeem's own traders for this session: " .. tostring(err))

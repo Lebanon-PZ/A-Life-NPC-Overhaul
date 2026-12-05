@@ -62,15 +62,31 @@ local function shellFor(uid)
     end
     return nil
 end
+-- Dec 4: side helpers, tolerant of a partial ALifeSide (tests, old load orders)
+local function onMpServer() return type(ALifeSide) == "table" and type(ALifeSide.mpServer) == "function" and ALifeSide.mpServer() == true end
+local function onlinePlayers() if type(ALifeSide) == "table" and type(ALifeSide.online) == "function" then return ALifeSide.online() or {} end; return {} end
 local function notify(player, text, good)
     if ALifeImmersion ~= nil and ALifeImmersion.enabled then return end   -- immersion: read it from people, not pop-ups
+    if player == nil then return end
+    -- Dec 4: through ALifeSide (an MP server has no HaloTextHelper / letters: the old direct call showed nothing there)
+    if onMpServer() then pcall(ALifeSide.outLetter, player, text, 170, 210, 170, good == false); return end
     pcall(function()
-        if HaloTextHelper == nil or player == nil then return end
+        if HaloTextHelper == nil then return end
         if type(ALifeLetter) == "function" then ALifeLetter(player, text, 170, 210, 170, good == false)
         elseif good == false and type(HaloTextHelper.addBadText) == "function" then HaloTextHelper.addBadText(player, text)
         elseif type(HaloTextHelper.addText) == "function" then HaloTextHelper.addText(player, text) end
     end)
 end
+-- Dec 4 MP: the online player whose bonds key this is (captives / lost are keyed by ALifeBonds.keyOf)
+local function ownerOf(key)
+    if key == nil or ALifeBonds == nil then return nil end
+    for _, p in ipairs(onlinePlayers()) do
+        local ok, k = pcall(ALifeBonds.keyOf, p)
+        if ok and k == key then return p end
+    end
+    return nil
+end
+P.ownerOf = ownerOf
 local function nameOf(record)
     local m = type(record) == "table" and type(record.memory) == "table" and record.memory or {}
     if type(m.personName) == "string" and m.personName ~= "" then return m.personName end
@@ -209,6 +225,48 @@ function P.surrenderedTo(record, key)
     return false
 end
 
+-- Dec 4 (Rundown: "tied prisoners eventually start punching you"): a prisoner must never be able to fight you.
+-- A-Life's own switch for that is a live memory.orderedTo from you: CombatDiscipline makes no fight proposals while it
+-- is live, HostileAct.scope skips "you aimed at me" for it. Before, three gaps let them loose:
+--   * hands up: A-Life's Orders.step drops a surrender after Orders_CaptiveReleaseSeconds (60) with you over 6 tiles
+--     away and not aiming ("captor_gone"); we renewed untilMs / lastSeenMs but never attendedAtMs, and only rewrote
+--     orderedTo when it was still there, so once dropped it stayed dropped until the next re-pose
+--   * in a cell / working the garden: no order at all, so a prisoner from a hostile crew was a free hostile NPC
+-- restrain() keeps one order live (rewritten before it runs out) plus a tolerate lease for this one person (A-Life's
+-- Talk.tolerate would lease their whole crew). "held" has no case in Orders.memberStep, so no pose: they rest, eat
+-- and work as usual, they just can't start a fight. Escape stays our roll (prisonerTiedEscape etc.), not a brawl.
+P.HOLD_MS = 60000
+local function restrain(uid, record, player, kind)
+    local talk, speech = ProjectALife and ProjectALife.Talk, ProjectALife and ProjectALife.Speech
+    if talk == nil or speech == nil or type(talk.writeMemory) ~= "function" or type(speech.playerKey) ~= "function" then return false end
+    local key = speech.playerKey(player)
+    if key == nil or type(record) ~= "table" then return false end
+    local now = nowMs()
+    local m = type(record.memory) == "table" and record.memory or {}
+    local o = m.orderedTo
+    if type(o) == "table" and o.playerKey == key and o.kind == kind and (tonumber(o.untilMs) or 0) - now > P.HOLD_MS / 2 then return true end
+    local untilMs = now + P.HOLD_MS
+    local ok = pcall(talk.writeMemory, uid, function(mm)
+        mm.orderedTo = { kind = kind, playerKey = key, untilMs = untilMs }
+        mm.tolerateUntil = type(mm.tolerateUntil) == "table" and mm.tolerateUntil or {}
+        mm.tolerateUntil[key] = untilMs
+    end)
+    local brain = ProjectALife.DecisionLoop
+    if ok and brain ~= nil and type(brain.refreshDirective) == "function" then pcall(brain.refreshDirective, uid) end
+    P.metrics.restrained = (P.metrics.restrained or 0) + 1
+    return ok
+end
+P.restrain = restrain
+-- released / escaped / dead: our order goes (A-Life's Orders.release only clears one it still tracks)
+local function unrestrain(uid, key)
+    local talk = ProjectALife and ProjectALife.Talk
+    if talk == nil or type(talk.writeMemory) ~= "function" or key == nil then return end
+    pcall(talk.writeMemory, uid, function(mm)
+        local o = mm.orderedTo
+        if type(o) == "table" and o.playerKey == key and (o.kind == "held" or o.kind == "surrender") then mm.orderedTo = nil end
+    end)
+end
+
 local function keepSurrendered(uid, record, shell, player)
     local Orders = ProjectALife and ProjectALife.TalkOrders
     if Orders == nil or type(Orders.states) ~= "table" then return false end
@@ -217,17 +275,12 @@ local function keepSurrendered(uid, record, shell, player)
     if st == nil then
         if type(Orders.beginSurrender) ~= "function" then return false end
         local ok, began = pcall(Orders.beginSurrender, record, shell, player, now, "surrender")
+        if ok and began == true then restrain(uid, readRecord(uid) or record, player, "surrender") end
         return ok and began == true
     end
     local untilMs = now + ((Orders.settings and Orders.settings.surrenderMs) or 90000)
-    st.untilMs, st.lastSeenMs, st.player = untilMs, now, player
-    if now - (st.renewAtMs or 0) > 30000 then
-        st.renewAtMs = now
-        local talk = ProjectALife.Talk
-        pcall(talk.writeMemory, uid, function(m)
-            if type(m.orderedTo) == "table" and m.orderedTo.kind == "surrender" then m.orderedTo.untilMs = untilMs end
-        end)
-    end
+    st.untilMs, st.lastSeenMs, st.attendedAtMs, st.player = untilMs, now, now, player   -- we (and the base) attend them
+    restrain(uid, record, player, "surrender")
     return true
 end
 
@@ -448,6 +501,7 @@ local function cellTick(uid, c, record, shell, player)
     local zok, zz = pcall(function() return shell:getZ() end)
     if P.inCell(c.cell, x, y, zok and zz or nil) then
         c.outSince, c.seen = nil, hours()
+        restrain(uid, record, player, "held")   -- hands down in their cell, but no fighting
         pcall(mealTick, uid, c, record)
         return true
     end
@@ -594,6 +648,7 @@ function P.release(player, uid)
     if ALifeLLMTalk and ALifeLLMTalk.valPrisoner then ALifeLLMTalk.valPrisoner("spared", player, readRecord(uid)) end
     local Orders = ProjectALife and ProjectALife.TalkOrders
     if Orders ~= nil and type(Orders.release) == "function" then pcall(Orders.release, uid, "released", true) end
+    unrestrain(uid, c.key)
     local op = ProjectALife and ProjectALife.NpcOpinion
     local record = readRecord(uid)
     if op ~= nil and type(op.note) == "function" and record ~= nil then pcall(op.note, "promise", record, player) end
@@ -605,7 +660,9 @@ end
 
 function loseCaptive(uid, c, why)   -- forward-declared above cellTick
     P.state().cap[uid] = nil
-    local player = ALifeSide.campPlayer()
+    unrestrain(uid, c.key)
+    -- Dec 4 MP: the captor, not the camp's player: their opinion drop, their code orange
+    local player = ownerOf(c.key) or ALifeSide.campPlayer()
     if why == "escaped" then
         P.metrics.escaped = P.metrics.escaped + 1
         local Orders = ProjectALife and ProjectALife.TalkOrders
@@ -719,12 +776,19 @@ local function holdTick()
     local any = false
     for _ in pairs(caps) do any = true; break end           -- PZ's Lua has no next()
     if not any then return end
-    local player = ALifeSide.campPlayer()
-    if player == nil then return end
+    -- Dec 4 MP: each prisoner is held by THEIR captor (their base, their distance, their order key). Before, every
+    -- prisoner was judged against the camp's player: another player's prisoner "escaped" when the camp's player was
+    -- far off, and the order carried the wrong key. Captor offline: nothing is decided (seen kept fresh, so logging
+    -- back in isn't an instant escape; the daily escape roll still runs).
+    local fallback = ALifeSide.campPlayer()
     for uid, c in pairs(caps) do
         local record = readRecord(uid)
+        local player = ownerOf(c.key)
+        if player == nil and not onMpServer() then player = fallback end
         if record == nil or record.lifecycle == "dead" then
             loseCaptive(uid, c, "died")
+        elseif player == nil then
+            c.seen = hours()
         else
             local shell = shellFor(uid)
             if shell ~= nil and c.cell ~= nil and c.work == nil then
@@ -733,7 +797,8 @@ local function holdTick()
                 local x, y = posOf(shell)
                 if P.yourBaseAt(player, x, y) ~= nil then
                     if c.leading and c.work == nil then leadOrder(uid, record, player, c)   -- led: keeps following until you hold them
-                    elseif c.work == nil then keepSurrendered(uid, record, shell, player) end   -- working: hands down
+                    elseif c.work == nil then keepSurrendered(uid, record, shell, player)
+                    else restrain(uid, record, player, "held") end   -- working: hands down, still can't fight
                     c.seen = hours()
                 else
                     -- outside your base: held while you stay close; you leave them alone too long and they slip off
@@ -742,7 +807,8 @@ local function holdTick()
                     local near = px ~= nil and x ~= nil and math.abs(px - x) <= leash and math.abs(py - y) <= leash
                     if near then
                         if c.leading then leadOrder(uid, record, player, c)
-                        elseif c.work == nil then keepSurrendered(uid, record, shell, player) end
+                        elseif c.work == nil then keepSurrendered(uid, record, shell, player)
+                        else restrain(uid, record, player, "held") end
                         c.seen = hours()
                     elseif c.seen ~= nil and hours() - c.seen > (tonumber(P.setting("prisonerAwayMin", 30)) or 30) / 60 then
                         loseCaptive(uid, c, "escaped")
@@ -766,8 +832,9 @@ local function fledTick()
     local any = false
     for _ in pairs(fled) do any = true; break end
     if not any then return end
-    local player = ALifeSide.campPlayer()
+    local fallback = ALifeSide.campPlayer()
     for uid, f in pairs(fled) do
+        local player = ownerOf(f.key) or fallback   -- Dec 4 MP: the one they ran from
         local record = readRecord(uid)
         if record == nil or record.lifecycle == "dead" then
             fled[uid] = nil
@@ -822,19 +889,21 @@ local function daily()
                 if lost[rec.factionId] ~= nil then
                     local r = B().row(key, rec.uid, false)
                     if r ~= nil and B().stageOf(r.l) <= 1 and B().stageOf(r.n) <= 1 and r.f >= 10 then
-                        leaving[#leaving + 1] = rec
+                        leaving[#leaving + 1] = { rec, key }
                     end
                 end
             end
         end
         return false
     end)
-    for _, rec in ipairs(leaving) do
+    for _, item in ipairs(leaving) do
+        local rec = item[1]
+        local owner = ownerOf(item[2]) or player
         if roll100() < P.DESERT_CHANCE then
-            local ok = pcall(R.leaveOnTheirOwn, rec, "no_longer_afraid")
-            if ok then
+            local okL, left = pcall(R.leaveOnTheirOwn, rec, "no_longer_afraid")
+            if okL and left == true then
                 P.metrics.deserted = P.metrics.deserted + 1
-                notify(player, nameOf(rec) .. " left your base. Fear was all that kept them.", false)
+                notify(owner, nameOf(rec) .. " left your base. Fear was all that kept them.", false)
             end
         end
     end

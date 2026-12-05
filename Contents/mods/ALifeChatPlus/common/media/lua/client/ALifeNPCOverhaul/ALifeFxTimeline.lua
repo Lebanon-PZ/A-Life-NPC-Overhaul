@@ -222,7 +222,9 @@ end
 
 -- the Chronicle tab's button (ALifeTalkChroniclePage, ALifeTalk_Chronicle.lua)
 function TL.addButton()
-    local P = ALifeTalkChroniclePage
+    -- Dec 4: the class is no global (ISBaseObject:derive makes none): the window keeps it in pageClasses
+    local pc = type(ALifeLLMTalk) == "table" and ALifeLLMTalk.pageClasses or nil
+    local P = type(pc) == "table" and pc["ALifeTalkChroniclePage"] or ALifeTalkChroniclePage
     if type(P) ~= "table" or type(P.actions) ~= "function" or P._alcpTimeline then return P ~= nil and P._alcpTimeline == true end
     local orig = P.actions
     P._alcpTimeline = true
@@ -235,5 +237,9 @@ function TL.addButton()
 end
 -- the page class is made at OnGameStart (U.install); add the button after it
 if Events and Events.OnGameStart then Events.OnGameStart.Add(function() pcall(TL.addButton) end) end
+if Events and Events.EveryOneMinute then
+    local function retry() local ok, done = pcall(TL.addButton); if ok and done then Events.EveryOneMinute.Remove(retry) end end
+    Events.EveryOneMinute.Add(retry)
+end
 print("[ALifeFxTimeline] ready " .. K.VERSION .. ": Chronicle timeline (chapters, your camp, groups you heard of)")
 return TL

@@ -101,7 +101,8 @@ function BR.learnKill(b, killer, h)
     pcall(function() local it = killer:getPrimaryHandItem(); gun = it ~= nil and it:isRanged() == true end)
     BR.youNote(b, "style", gun and "guns" or "melee", h)
     local crew = false
-    pcall(function() crew = type(M.partyCount) == "function" and (M.partyCount(killer) or 0) > 0 end)
+    -- Dec 4: M.partyCount never existed (always "alone"); the party list is M.partyMembers (ALifeLLMTalk_Party)
+    pcall(function() crew = type(M.partyMembers) == "function" and #(M.partyMembers(killer) or {}) > 0 end)
     BR.youNote(b, "style", crew and "crew" or "alone", h)
     local x, y = nil, nil
     pcall(function() x, y = killer:getX(), killer:getY() end)

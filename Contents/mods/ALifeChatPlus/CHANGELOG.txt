@@ -2,6 +2,47 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 4 2026 (2): open items + audit (test_dec4_reports.lua 41 pass / old fails 25; full suite 2938 pass, the 7
+  failures all fail on HEAD too; not played).
+  Opportunists with Jeem's Residents_NeedFood off (its default): our own "Food store empty since" per base (Jeem's
+  last-read stock count, under a day of food = empty), so they can walk when the stores really run dry.
+  Fear holds: Jeem's Residents_LeaveWhenHated sent every fear-held resident home after 6 online hours (a sleep).
+  Now refused while an online player's fear on them is at bondsFearHoldStage (3 = Afraid; 0 = Jeem's rule as it
+  was) and their faction's leverage isn't lost; our desertion lets them go when fear is gone.
+  MP: bonds daily runs for every online player's own residents (once each); every prisoner is held by THEIR captor
+  (another player's prisoner "escaped" when the camp's player was far; captor offline = nothing decided); escape /
+  death / desertion news goes to the right player; bond and bonds-power letters reach MP players (a client-only
+  HaloTextHelper check hid them on a server).
+  Audit: the three leftover death files (ALifeTalk_PermanentNPCs / RespawnGuard / DormantGuard) still shipped and ran,
+  though Death.lua calls them harmful: PermanentNPCs deep-copied every NPC's memory every 4 s (73 ms hitches in a
+  tester's log) and revived records it still held as alive. Removed; their saved copies emptied once on load.
+  Camp tab "How they get on" and Chronicle "Timeline" buttons never appeared (page classes are no globals; the window
+  now lists them in M.pageClasses). Brain learning always saw you "alone" (called a party function that never
+  existed). Activity: the second weights pass + sort per pick only when its log is on. Dec 1 spawn / Clean Slate
+  sandbox options: tooltips in Sandbox_EN.txt too, numbers say Lower/Higher. Stray bridge __pycache__ deleted.
+  Audit passes over all 356 files: undeclared globals, calls to functions defined nowhere (ours + A-Life + Jeem +
+  vanilla), local-player calls in world logic, Kahlua traps (next, %.Nf, %1, false-setting and/or), every A-Life /
+  Jeem hook (wraps + keeps the original), MP command ownership / admin checks, every error line in the three logs.
+- Dec 4 2026: Discord report fixes (docs/tests/test_dec4_reports.lua: old fails 16, new passes 28; not played).
+  Residents leaving after a night (ron damon): our daily bonds roll called Jeem's leaveOnTheirOwn for every
+  Opportunist with low love/debt from day one, so a new recruit could walk the first night (Jeem free() puts the old
+  faction and symbol back). Now they only walk past a grace period (bondsWalkGraceDays 7) AND when Jeem's stores
+  have been out of food bondsWalkHungryDays (2), at bondsWalkChance (25%) a day; a leave Jeem refuses isn't counted
+  or announced; only your own residents are rolled (MP); subversion needs real fear (decays otherwise). Theft takes
+  the item into the thief's real inventory (no thief = no theft).
+  Tied prisoners punching (Rundown): A-Life's CombatDiscipline only blocks a fight while the NPC carries a live
+  order from the player; ours renewed the surrender state but no order, and never refreshed attendedAtMs, so A-Life
+  released them (captor_gone) and their group's fight proposals went through. Held / surrendered / working prisoners
+  now carry a live order + tolerate lease from their captor (renewed, 60 s), cleared on release or loss.
+  NPCs not working / stuck (Kazim): our ownership claimed Jeem residents as "resident", which skips A-Life's whole
+  decision step, so Jeem's shifts never ran. Jeem residents are released to Jeem; Activity's companion/party/post
+  guards read a nil global (never fired), fixed, and people on post aren't sent to daily activities.
+  NPCs never driving / stuck in cars (cars thread): A-Life's vehoff_unseat (pulls NPC drivers out) and the car sweep's
+  "cars" mode (retires NPC-driven cars) also hit our real-car trips. Both hooked to stand down while real cars are on
+  (RealCars ready line now 10 hooks).
+  Also: PairsLife works per online player on a server (was empty), Caravans' broken/fail no longer globals, the
+  console print hook costs no closure per line.
+
 - Dec 2 2026: Guards looping off their post (Discord). Daily life could take a Jeem guard (A-Life's step pauses while
   an activity runs, so Jeem couldn't hold the post) and walk them to a bed, seat or window. Guards now only do it on
   post, within "guardRoam" tiles (3): spots further off are ignored, smoke / pace / watch / guard stroll inside the

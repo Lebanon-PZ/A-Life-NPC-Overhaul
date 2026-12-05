@@ -109,16 +109,20 @@ function HL.off(feature, why)
     HL.dirty = true
 end
 -- our console lines: a feature switching itself off is noticed here, so every system is covered
+function HL.noteLine(first)
+    if looksOff(first) then HL.off(featureOf(first), first) end
+end
 if not HL.printHooked and type(print) == "function" then
     HL.printHooked = true
     local rawPrint = print
+    -- (this is the global print every mod uses: no closure or pcall per line, only the cheap checks; the rare line
+    -- that looks like one of ours switching off pays for the pcall)
+    local find = string.find
     print = function(...)
         local first = ...
-        pcall(function()
-            if type(first) == "string" and (string.find(first, "ALife", 1, true) or string.find(first, "[ALCP", 1, true)) and looksOff(first) then
-                HL.off(featureOf(first), first)
-            end
-        end)
+        if type(first) == "string" and (find(first, "ALife", 1, true) or find(first, "[ALCP", 1, true)) then
+            pcall(HL.noteLine, first)
+        end
         return rawPrint(...)
     end
 end

@@ -497,6 +497,7 @@ function M.activityTick(now)
 end
 function M.activityTickFor(now, player)
     if player == nil then return end
+    local P = patch() -- (was a global read: always nil, so the companion / listen / party skips below never fired)
     local x, y, z = pos(player)
     local c = M.climate()
     local started = 0
@@ -520,6 +521,9 @@ function M.activityTickFor(now, player)
         elseif M.withPlayer and M.withPlayer(uid, player) then whyNot = "walking with you" -- 0.6.12: said yes to follow = follows
         elseif (function() local v = nil; pcall(function() v = l.shell and l.shell:getVehicle() end); return v ~= nil end)() then whyNot = "in a vehicle" -- 0.6.12
         elseif fn(P, "owner") and (P.owner(uid) == "listen" or P.owner(uid) == "party") then whyNot = "listening / with you"
+        -- Dec 4: a stance the patch's activityStart refuses anyway (Jeem residents stand "garrison"): skip here, so they
+        -- aren't chosen and refused every minute ("chosen 8, started 0, skipped ... busy" in every log)
+        elseif fn(P, "busyStance") and P.busyStance(l.record) then whyNot = "on post (" .. tostring(m.stance) .. ")"
         elseif fn(pa.Talk, "stance") and pa.Talk.stance(l.record, player) == "hostile" then whyNot = "hostile to you" end
         local idle = whyNot == nil and not M.activities[uid] and now >= (M.actRestUntil[uid] or 0)
         if whyNot ~= nil and not M.activities[uid] then skipped(uid, whyNot) end
@@ -528,13 +532,17 @@ function M.activityTickFor(now, player)
             local kind = M.pickActivity(uid, l, c, ctx, now)
             if kind then
                 M.actStats.chosen = M.actStats.chosen + 1
-                local w = M.actWeights(uid, l, c, ctx)
-                local top = {}
-                for k2, v2 in pairs(w) do top[#top + 1] = { k = k2, v = v2 } end
-                table.sort(top, function(a2, b2) if a2.v ~= b2.v then return a2.v > b2.v end return a2.k < b2.k end)
-                local tops = {}
-                for i2 = 1, math.min(4, #top) do tops[#tops + 1] = top[i2].k .. " " .. math.floor(top[i2].v) end
-                M.actLog("chosen " .. actName(uid) .. ": " .. kind .. " (top: " .. table.concat(tops, ", ") .. ")")
+                -- Dec 4: the weights again, a sort and a string only when the log is on (was every pick: a second
+                -- full actWeights per person, part of the 60 ms activity spikes in testers' health logs)
+                if M.settings.activityLog ~= false and M.settings.logDetail ~= false then
+                    local w = M.actWeights(uid, l, c, ctx)
+                    local top = {}
+                    for k2, v2 in pairs(w) do top[#top + 1] = { k = k2, v = v2 } end
+                    table.sort(top, function(a2, b2) if a2.v ~= b2.v then return a2.v > b2.v end return a2.k < b2.k end)
+                    local tops = {}
+                    for i2 = 1, math.min(4, #top) do tops[#tops + 1] = top[i2].k .. " " .. math.floor(top[i2].v) end
+                    M.actLog("chosen " .. actName(uid) .. ": " .. kind .. " (top: " .. table.concat(tops, ", ") .. ")")
+                end
                 local def = M.actCatalog[kind]
                 local partner = def and def.pair and ctx.partner or nil
                 if def and def.pair and partner == nil then kind = "sit" end

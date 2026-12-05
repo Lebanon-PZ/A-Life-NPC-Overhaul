@@ -221,7 +221,19 @@ function M.deathOnStart()
     M.blockForeignDeathHooks()
     local found = {}
     if M._permWrapped then found[#found + 1] = "ALifeTalk_PermanentNPCs.lua" end
-    pcall(function() local d = ModData.getOrCreate("ALifeTalk_NPCCopies"); if type(d) == "table" and type(d.npcs) == "table" and #found == 0 then for _ in pairs(d.npcs) do found[#found + 1] = "ALifeTalk_PermanentNPCs.lua (its saved copies)"; break end end end)
+    -- Dec 4: the three leftover files no longer ship with this mod (they did, in shared/ALifeLLMTalk, and kept running:
+    -- PermanentNPCs deep-copied every NPC's memory every 4 s and revived records it still held as alive). With the file
+    -- gone, its saved copies are dead weight in the save: emptied once (a real copy of the file still loaded keeps them).
+    if not M._permWrapped then
+        pcall(function()
+            local d = ModData.getOrCreate("ALifeTalk_NPCCopies")
+            if type(d) == "table" and type(d.npcs) == "table" then
+                local n = 0
+                for _ in pairs(d.npcs) do n = n + 1 end
+                if n > 0 then d.npcs = {}; dlog("emptied " .. n .. " saved copies left by ALifeTalk_PermanentNPCs.lua") end
+            end
+        end)
+    end
     dlog("final deaths on (" .. (function() local n = 0; for _ in pairs(M.finalStore().uids) do n = n + 1 end; return n end)()
         .. " people died for good). Old death files are switched off" .. (#found > 0 and (" - found " .. table.concat(found, ", ") .. "") or "")
         .. ". If you still have them, delete from mods/ALifeTalk/42/media/lua/client/ALifeLLMTalk/: " .. table.concat(M.FOREIGN_DEATH_FILES, ", "))

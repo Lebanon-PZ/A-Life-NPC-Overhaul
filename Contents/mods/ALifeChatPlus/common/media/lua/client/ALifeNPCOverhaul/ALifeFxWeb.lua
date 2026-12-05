@@ -267,7 +267,9 @@ end
 
 -- the Camp tab's button (the page class is ALifeTalkCampHub, ALifeTalk_Window.lua)
 function W.addButton()
-    local P = ALifeTalkCampHub
+    -- Dec 4: the class is no global (ISBaseObject:derive makes none): the window keeps it in pageClasses
+    local pc = type(ALifeLLMTalk) == "table" and ALifeLLMTalk.pageClasses or nil
+    local P = type(pc) == "table" and pc["ALifeTalkCampHub"] or ALifeTalkCampHub
     if type(P) ~= "table" or type(P.actions) ~= "function" or P._alcpWebBtn then return P ~= nil and P._alcpWebBtn == true end
     local orig = P.actions
     P._alcpWebBtn = true
@@ -278,6 +280,11 @@ function W.addButton()
     end
     return true
 end
+-- (and once a minute until it took: the page can be made after OnGameStart)
 if Events and Events.OnGameStart then Events.OnGameStart.Add(function() pcall(W.addButton) end) end
+if Events and Events.EveryOneMinute then
+    local function retry() local ok, done = pcall(W.addButton); if ok and done then Events.EveryOneMinute.Remove(retry) end end
+    Events.EveryOneMinute.Add(retry)
+end
 print("[ALifeFxWeb] ready " .. K.VERSION .. ": the camp's web (Camp tab > How they get on)")
 return W

@@ -134,8 +134,10 @@ local function notify(player, text, good)
     if ALifeImmersion ~= nil and ALifeImmersion.enabled then return end   -- immersion: read it from people, not pop-ups
     if player == nil or type(player) ~= "userdata" and type(player) ~= "table" then return end
     pcall(function()
+        -- Dec 4: letter first (ALifeLetter sends it to that player on a server; HaloTextHelper is client-only, so the
+        -- old check hid every bond notice in MP)
+        if type(ALifeLetter) == "function" then return ALifeLetter(player, text, 170, 210, 170, good == false) end
         if HaloTextHelper ~= nil then
-            if type(ALifeLetter) == "function" then return ALifeLetter(player, text, 170, 210, 170, good == false) end
             if good == false and type(HaloTextHelper.addBadText) == "function" then return HaloTextHelper.addBadText(player, text) end
             if type(HaloTextHelper.addText) == "function" then return HaloTextHelper.addText(player, text) end
         end

@@ -8,7 +8,12 @@
 -- middle of the dead, and say so. When the threat falls under half of what they can take for zedCalmMs, they go back
 -- to what they were doing (A-Life's own follow / hold_there at their old spot). Never moves anyone raw.
 -- A-Life NPCs are zombie bodies too: anything A-Life knows as a person (Perception.activeActorForShell) is not counted.
--- World side (server in MP). Settings: zedOdds, zedTickMs, zedFleeTiles, zedCalmMs, zedFriendTiles, zedNerve.
+-- Brain 5 W5 (docs/PLAN-BRAIN-5.md): fast dead (the sandbox's speed, while they're active: ALifeDeadWorld) count from
+-- farther away (9 tiles -> zedFastRadius at sprinters) and more per body; against them breaking away is the wrong
+-- answer, so they bunch up on you instead (A-Life's own follow). Shamblers: break away as before. (An inside-spot finder
+-- is not built: unverified vanilla square / room calls; follow is the fallback the plan names.)
+-- World side (server in MP). Settings: zedOdds, zedTickMs, zedFleeTiles, zedCalmMs, zedFriendTiles, zedNerve,
+-- zedFastHold, zedFastRadius.
 -- Unverified on 42.21: getCell():getZombieList() covering a dedicated server's loaded area (guarded; no list = no read).
 require "ALifeNPCOverhaul/AA_Side"
 local Events = ALifeSide.hooks("world", "ALifeZedOdds")
@@ -31,6 +36,8 @@ Z.DEFAULTS = {
     zedCalmMs = 5000,     -- quiet this long before they go back to what they were doing (ms)
     zedFriendTiles = 6,   -- friends this close count on their side (tiles)
     zedNerve = 100,       -- percent: higher = they stand their ground longer, lower = they bail sooner
+    zedFastHold = true,   -- Brain 5: against fast dead they bunch up on you instead of running
+    zedFastRadius = 14,   -- Brain 5: how far off sprinters count (tiles; 9 for shamblers)
 }
 do
     local M = ALifeLLMTalk
@@ -53,12 +60,26 @@ function Z.set(k)
 end
 function Z.num(k) return tonumber(Z.set(k)) or tonumber(Z.DEFAULTS[k]) or 0 end
 
--- pure: the dead around a spot -> threat score + the middle of them. zs = list of { x, y }
-function Z.threat(x, y, zs)
+-- Brain 5: how fast the dead are right now (1 shamblers .. 2 sprinters; the inactive ones shamble)
+function Z.fastNow()
+    local D = ALifeDeadWorld
+    if type(D) == "table" and type(D.fastNow) == "function" then local ok, v = pcall(D.fastNow); if ok and tonumber(v) then return math.max(1, v) end end
+    return 1
+end
+-- pure: how far off the dead count at a speed (9 tiles at shamblers, farRadius at sprinters)
+function Z.radius(fast, farRadius)
+    fast = math.max(1, math.min(2, tonumber(fast) or 1))
+    return 9 + ((tonumber(farRadius) or 14) - 9) * (fast - 1)
+end
+-- pure: the dead around a spot -> threat score + the middle of them. zs = list of { x, y }. fast / farRadius optional
+function Z.threat(x, y, zs, fast, farRadius)
     local t, cx, cy, n = 0, 0, 0, 0
+    fast = math.max(1, math.min(2, tonumber(fast) or 1))
+    local far = Z.radius(fast, farRadius)
+    local per = 1 + 0.5 * (fast - 1)
     for _, p in ipairs(zs) do
         local d = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
-        local w = d <= 2 and 3 or (d <= 5 and 1.5 or (d <= 9 and 1 or 0))
+        local w = (d <= 2 and 3 or (d <= 5 and 1.5 or (d <= far and 1 or 0))) * per
         if w > 0 then t = t + w; cx = cx + p.x; cy = cy + p.y; n = n + 1 end
     end
     if n == 0 then return 0, nil, nil end
@@ -117,6 +138,11 @@ end
 
 local LINES_OUT = { "Too many! I'm out!", "Nope. Falling back!", "Can't hold this, moving!", "Screw this, back off!" }
 local LINES_OK = { "I got this.", "I can handle these.", "Just a few. Easy." }
+local LINES_BUNCH = { "They're too fast - stay close!", "Don't run, they'll catch you! On me!", "Stick together!", "Back to back!" }
+-- pure-ish: against fast dead (fast speed 1.6+ now) they bunch up instead of running (zedFastHold)
+function Z.bunchUp(fast)
+    return Z.set("zedFastHold") ~= false and (tonumber(fast) or 1) >= 1.6
+end
 local function say(uid, shell, player, list, key)
     local M = ALifeLLMTalk
     local t = now()
@@ -130,11 +156,12 @@ function Z.readOne(player, uid, C)
     local shell = PA().Talk and fn(PA().Talk, "shellFor") and PA().Talk.shellFor(uid) or nil
     if shell == nil then return end
     local x, y, z = shell:getX(), shell:getY(), shell:getZ()
-    local zs = Z.deadNear(x, y, z, 9)
+    local fast = Z.fastNow()
+    local zs = Z.deadNear(x, y, z, math.ceil(Z.radius(fast, Z.num("zedFastRadius"))))
     local st = Z.state[uid]
     if #zs == 0 and not (st and st.out) then return end
     Z.metrics.reads = Z.metrics.reads + 1
-    local threat, cx, cy = Z.threat(x, y, zs)
+    local threat, cx, cy = Z.threat(x, y, zs, fast, Z.num("zedFastRadius"))
     local M = ALifeLLMTalk
     local hp = 100
     if type(M) == "table" and fn(M, "woundState") then
@@ -163,12 +190,19 @@ function Z.readOne(player, uid, C)
         if type(cs) == "table" and (cs.move == "hold" or cs.move == "wait" or cs.move == "cover") and type(cs.anchor) == "table" then
             back = { order = "hold_there", x = cs.anchor.x, y = cs.anchor.y, z = cs.anchor.z }
         end
-        local p = Z.fleePoint(x, y, cx, cy, Z.num("zedFleeTiles"))
-        local ok, done = pcall(C.order, player, { order = "go_to", uid = uid, x = p.x, y = p.y, z = math.floor(z) })
+        local ok, done
+        local bunch = Z.bunchUp(fast)
+        if bunch then
+            ok, done = pcall(C.order, player, { order = "follow", uid = uid }) -- you can't outrun them: stay together
+        else
+            local p = Z.fleePoint(x, y, cx, cy, Z.num("zedFleeTiles"))
+            ok, done = pcall(C.order, player, { order = "go_to", uid = uid, x = p.x, y = p.y, z = math.floor(z) })
+        end
         if ok and done == true then
-            Z.state[uid] = { out = true, since = now(), back = back }
+            Z.state[uid] = { out = true, since = now(), back = back, bunch = bunch }
             Z.metrics.out = Z.metrics.out + 1
-            say(uid, shell, player, LINES_OUT)
+            if bunch then Z.metrics.bunched = (Z.metrics.bunched or 0) + 1 end
+            say(uid, shell, player, bunch and LINES_BUNCH or LINES_OUT)
         end
     elseif call == "back" then
         local b = st.back or { order = "follow" }

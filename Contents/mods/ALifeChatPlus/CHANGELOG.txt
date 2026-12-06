@@ -2,6 +2,19 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 5 2026: Brain 5, strong against the dead (docs/PLAN-BRAIN-5.md W0-W8; test_pre1_brain5.lua old fails / new
+  passes, test_pre1_brain5_sim.lua 30-day sim old vs new; not played). New file ALifeBrainWorld.lua.
+  Groups read the sandbox's zombie lore (count, speed incl. the Random sprinter share, cognition, strength /
+  toughness, hearing / sight, transmission, day / night speed) into one danger number (Insane sprinters about 3x
+  Normal shamblers). Strength against the dead next to strength against people (people with diminishing returns,
+  watch shifts, melee, guns less where noise draws them, walls vs fast / smart dead, the hurt); the margin between
+  the two lifts safety, damps growth, and stops wars / revenge / outposts when the dead have them beat. Your camp too.
+  Every trip has a cost in lives: raids weigh loot against the road, trade runs take one more along or go less (deals
+  still go), scouts aren't sent to near-certain death, and with the dead fast only at night (or by day) runs leave and
+  come home in the safe hours. Off-screen trips now lose real people to the dead (dwRoadLoss, on; your own people
+  only with dwRoadLossYou). Groups learn from losses (harsher than expected = careful, luck = bolder, fades) and
+  remember / gossip about where the dead are thick. Companions count sprinters from farther off and bunch up on you
+  instead of scattering (zedFastHold). 31 new settings (dw*, zedFastHold, zedFastRadius), brainDebug line per group.
 - Dec 4 2026 (2): open items + audit (test_dec4_reports.lua 41 pass / old fails 25; full suite 2938 pass, the 7
   failures all fail on HEAD too; not played).
   Opportunists with Jeem's Residents_NeedFood off (its default): our own "Food store empty since" per base (Jeem's

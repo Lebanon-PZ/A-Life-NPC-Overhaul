@@ -271,6 +271,12 @@ function M.wmRender(map)
     end
 end
 function M.wmOpen(on)
+    -- pre-1.0: the World map (ALifeWorldMapUI) carries the wars now; the Journal's War map button opens it
+    if M.settings.wlOn ~= false and type(ALifeWorldMapUI) == "table" and type(ALifeWorldMapUI.open) == "function" then
+        pcall(function() ISWorldMap.ShowWorldMap(0) end)
+        pcall(ALifeWorldMapUI.open, nil, nil)
+        return
+    end
     M.wmOn = on ~= false
     M._wmList = nil
     pcall(function() ISWorldMap.ShowWorldMap(0) end)
@@ -278,6 +284,7 @@ end
 
 local broken = false
 function M.wmInstall()
+    if M.settings.wlOn ~= false then return true end -- pre-1.0: the World map's marks replace the drawn war map
     if ISWorldMap == nil or ISWorldMap._alcpWar then return ISWorldMap ~= nil end
     ISWorldMap._alcpWar = true
     local render = ISWorldMap.render

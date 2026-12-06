@@ -83,6 +83,13 @@ function M.nmStripped(b)
     local cfg = M.nmCfg
     return unlooted(b.x, b.y, cfg.strippedMin, cfg.strippedRadii, cfg.angles) < cfg.strippedMin
 end
+-- pre-1.0 building preferences (ALifeBuildPrefs): the group's leaning, for the house they pick at the end of the road
+function M.nmLean(b)
+    local BP = ALifeBuildPrefs
+    if type(BP) ~= "table" or not fn(BP, "weightsFor") then return nil end
+    local ok, w = pcall(BP.weightsFor, b)
+    return ok and type(w) == "table" and w or nil
+end
 -- where to go: the direction with the most unlooted buildings, far from you and from other groups
 function M.nmFindDest(b, n, h)
     local cfg = M.nmCfg
@@ -102,11 +109,11 @@ function M.nmFindDest(b, n, h)
         end
     end
     if best == nil or not fn(M, "nbChooseHouse") then return nil end
-    local ok, c = pcall(M.nbChooseHouse, { x = best.x, y = best.y }, n, h)
+    local ok, c = pcall(M.nbChooseHouse, { x = best.x, y = best.y }, n, h, M.nmLean(b))
     if not ok or type(c) ~= "table" then return nil end
     return { x = best.x, y = best.y, key = c.key, why = c.why,
         bounds = { x1 = c.bounds.x1, y1 = c.bounds.y1, x2 = c.bounds.x2, y2 = c.bounds.y2 },
-        center = { x = c.center.x, y = c.center.y } }
+        center = { x = c.center.x, y = c.center.y }, pull = c.pull, big = c.big, full = c.full } -- pre-1.0 building preferences
 end
 
 -- the moment a group would give up: if the land is the problem, they leave instead. true = they're on the road.
@@ -187,7 +194,7 @@ function M.nmMove(b, c, h)
     -- the same group: name, beliefs, standing, history
     local events = {}
     for _, e in ipairs(type(b.events) == "table" and b.events or {}) do if e.k ~= "ended" then events[#events + 1] = e end end
-    for _, k in ipairs({ "dir", "trade", "rep", "known", "faction", "absorbed", "visits", "by", "pins" }) do if b[k] ~= nil then b2[k] = b[k] end end
+    for _, k in ipairs({ "dir", "trade", "rep", "known", "faction", "absorbed", "visits", "by", "pins", "bpW", "bpWH", "bpNo" }) do if b[k] ~= nil then b2[k] = b[k] end end
     b2.name = oldName
     b2.maxCrewN = math.max(tonumber(b.maxCrewN) or 0, tonumber(b2.maxCrewN) or 0)
     b2.morale = math.min(100, (tonumber(b.morale) or 40) + 10)
@@ -217,7 +224,10 @@ function M.nmMove(b, c, h)
         end
     end
     if fn(M, "nbFoodSync") then pcall(M.nbFoodSync, b2, haven2) end
-    event(b2, "They came here from their old place after the land there ran dry (" .. tostring(b.road and b.road.dist or "?") .. " tiles on foot)", "road")
+    local bpWhy = type(b.road) == "table" and b.road.bpWhy or nil -- pre-1.0: moved for a place that fits them
+    event(b2, bpWhy and ("They came here from their old place for " .. tostring(bpWhy) .. " (" .. tostring(b.road.dist or "?") .. " tiles on foot)")
+        or ("They came here from their old place after the land there ran dry (" .. tostring(b.road and b.road.dist or "?") .. " tiles on foot)"), "road")
+    if bpWhy then b2.bpMovedFor = tostring(bpWhy) end
     M.nbScanCache = nil
     M.nmStats.arrived = M.nmStats.arrived + 1
     log(tostring(oldName) .. " settled at " .. tostring(b2.id) .. " with " .. #members .. " people, " .. #carry .. " items")
@@ -234,13 +244,14 @@ function M.nmArrive(b, h)
     if bad == false then bad = nil end
     if bad then
         if bad == "player" then road.at = h + 6; return end
-        local ok, c2 = pcall(M.nbChooseHouse, { x = c.x, y = c.y }, math.max(1, tonumber(b.crewN) or 1), h)
+        local ok, c2 = pcall(M.nbChooseHouse, { x = c.x, y = c.y }, math.max(1, tonumber(b.crewN) or 1), h, M.nmLean(b))
         if not ok or type(c2) ~= "table" then
             b.road = nil
             M.nmStats.scattered = M.nmStats.scattered + 1
+            if road.bpWhy then return end -- pre-1.0: moved for a better place, not starving: they stay together (the old base is still theirs)
             return M.nbAbandon(b, "starved")
         end
-        c = { x = c.x, y = c.y, key = c2.key, why = c2.why, bounds = c2.bounds, center = c2.center }
+        c = { x = c.x, y = c.y, key = c2.key, why = c2.why, bounds = c2.bounds, center = c2.center, pull = c2.pull, big = c2.big, full = c2.full }
     end
     b.road = road
     return M.nmMove(b, c, h)
@@ -248,7 +259,11 @@ end
 
 function M.nmWords(b)
     if type(b) ~= "table" then return nil end
-    if b.road then return "on the road, looking for a new place after the land ran dry" end
+    if b.road then
+        if type(b.road) == "table" and b.road.bpWhy then return "on the road to a new place: " .. tostring(b.road.bpWhy) end
+        return "on the road, looking for a new place after the land ran dry"
+    end
+    if b.bpMovedFor then return "moved here for " .. tostring(b.bpMovedFor) end
     if b.outpostOf and b.opWhat then return "holding the " .. tostring(b.opWhat) .. " as an outpost for the rest of your people" end
     if b.movedFrom then return "moved here after the land around their old place ran dry" end
     return nil

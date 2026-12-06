@@ -2,6 +2,50 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 5 2026 (3), MAJOR: the world on your map (docs/PLAN-WORLD-MAP.md W1-W19, Joe's picks in two rounds + mockup;
+  test_pre1_worldmap.lua 66 pass / old fails; buildprefs, brain 1-5, trade, dec4, fancy, power, fortress, region
+  suites pass; not played). New files ALifeWorldMap.lua, ALifeWorldMapAct.lua (shared), ALifeWorldMapUI.lua (client).
+  One ledger of what your camp heard: groups (camp brain beliefs), takeovers / falls / splits / merges / new leaders
+  heard within radio reach (world chronicle), wars you know (war map), war parties heading for you, caravans you
+  saw, Brain 5 danger places, your people's graves, lost scouts. Past events only, no numbers. A fact comes off the
+  map when proven untrue (a lie found out names the liar), no longer true (moved, fell, war over, turned back,
+  picked clean) or forgotten; the history log keeps it struck through with why. News via contact: your map learns
+  the camp's news only at camp (Jeem base) or from a walkie call you heard; a "while you were away" letter, a
+  first-time letter, a weekly letter + radio bulletin. Your own eyes: passing a known camp refreshes it (or finds it
+  empty, with a stash left = an opportunity), passing an unknown one adds it, a looted stash comes off. What groups
+  say about you (their reputation reasons). Actions: send a scout (brain scout run from your camp), orders per
+  group (camp brain verdicts + the gate turns kept-out groups away; hit on sight only frees the camp brain:
+  no verified companion hook), pins (named places store), ask anyone what's happening, buy from traders (food from
+  your trading post), tell / sell a group what you know about another (their brain learns it; a daily chance the
+  other group finds out = grudge + reputation). AI: req.worldNews (bridge 0.8.14, M.VERSION 0.8.14). Screen: real
+  vanilla map annotations (symbols API v2: stamps House / Star / X / Exclamation / Diamond / ArrowEast / Skull /
+  Cross, text in pen ink by source on the handwritten layer, radio on the street layer, NEW, fade, clusters by
+  zoom), only our own marks touched, a mark you rub off (or Forget) stays off until newer news, hover card, click
+  opens the group, right-click pins a place (added to the admin menu, never eating it), a W button on the vanilla
+  button bar with the new count, a top strip (count, kind filters, contact), and a floating World window (Groups
+  with orders / scout / tell / find, RimWorld-style History, About you, Pins). The War map overlay, map Layers and
+  the camp's map pins step aside while wlOn (their code stays for wlOn off; the Journal's War map button opens the
+  World window). 33 new settings (wl*).
+- Dec 5 2026 (2): building preferences (docs/PLAN-BUILDING-PREFS.md B1-B6, Joe's picks; test_pre1_buildprefs.lua
+  56 pass / old fails; brain3/4/5, brain5 sim, dec4 suites still pass; not played). New files ALifeBuildPrefs.lua
+  (shared) and ALifeBuildPrefsMenu.lua (client).
+  Every group leans a little toward every kind of place (faction name, leader + crew personas and backgrounds, then
+  trade + creed weekly): traders -> stores / gas stations, warbands -> police / gun stores / army, farmers -> barns /
+  greenhouses, crafters -> warehouses / mechanics / factories, the faithful -> churches, open groups -> schools /
+  motels, medics -> clinics / pharmacies / hospitals (a home pull), slavers -> prisons (dark content only). Room
+  names come from the meta grid (vanilla Distributions keys; map mods with vanilla names work). Matching rooms add
+  points in the house choice (founding, nomads): a full lean beats the town penalty, a weak lean still takes a house.
+  The building nudges the weekly trade pick (+2). Settled groups scan out to 1500 tiles (overlapping room boxes, a few
+  look-ups per pass) and walk the nomad road to a clearly better fit, at most every 14 days, never near a player or
+  onto a player base. Big sites (over 600 tiles, up to 4000): 6+ people claim one wing of real rooms (RoomDef bounds,
+  javap 42.21) as the haven; the rest of the building is theirs (others refused "held"); moving in = clearing the
+  dead inside off screen (count from size x population, Brain 5 danger), people can die, losing half = they give it
+  up. Rivals: warbands / raiders hold a grudge the brain turns into real war parties; others yield to the stronger
+  one, hold a small grudge and skip that place for a while. Player marks (radial / right-click inside a building):
+  market / stronghold / farm / workshop / church / school / clinic (/ prison with dark content), admin or the player
+  whose claim it is (MP: ALifeCmd bpMark, round trip tested). Base names from the place (Gigamart, Prison, Gun Shop,
+  Hospital ...), history lines, world chronicle + radio when a group takes a place. Your own camp gets no perks.
+  nbHouseScore / nbChooseHouse take an optional lean (old callers unchanged). 32 new settings (bp*).
 - Dec 5 2026: Brain 5, strong against the dead (docs/PLAN-BRAIN-5.md W0-W8; test_pre1_brain5.lua old fails / new
   passes, test_pre1_brain5_sim.lua 30-day sim old vs new; not played). New file ALifeBrainWorld.lua.
   Groups read the sandbox's zombie lore (count, speed incl. the Random sprinter share, cognition, strength /

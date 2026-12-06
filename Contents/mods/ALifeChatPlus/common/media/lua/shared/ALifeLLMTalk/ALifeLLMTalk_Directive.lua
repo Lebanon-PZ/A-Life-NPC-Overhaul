@@ -70,6 +70,7 @@ local LEADERISH = { hothead = 1, bossy = 1, proud = 1, shotcaller = 1, sheriff =
 local FAITHISH = { devout = 1, pastor = 1, chaplain = 1, churchlady = 1, delusional = 1, penitent = 1, doomsayer = 1 }
 local KINDISH = { gentle = 1, kind = 1, nurturing = 1, idealist = 1, cheerful = 1, generous = 1, teacher = 1, nurse = 1, honest = 1 }
 local HARDISH = { ruthless = 1, cruel = 1, greedy = 1, mean = 1, sadist = 1, mercenary_soul = 1, gangbanger = 1, methcook = 1, hitman = 1 }
+M.dirPersona = { LEADERISH = LEADERISH, FAITHISH = FAITHISH, KINDISH = KINDISH, HARDISH = HARDISH } -- pre-1.0: building preferences read these
 
 function M.dirFound(b)
     local leadKey = b.leader and coreKey(b.leader) or nil

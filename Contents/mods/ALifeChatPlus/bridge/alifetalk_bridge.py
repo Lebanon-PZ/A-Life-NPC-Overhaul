@@ -30,7 +30,7 @@ from alifetalk_memory import Memory, SUMMARY_SCHEMA, Embedder  # noqa: E402
 import alifetalk_prompts as PROMPTS  # noqa: E402  0.8.12: prompt text + AI rules from prompts.txt / alifeai_prompts.txt, live
 # pre-1.0: bug reports moved to the helper (alifeai_report.ps1): they go out with the AI off too
 
-VERSION = "0.8.13"  # 0.8.13: npc.age in the prompt, persona.restory (a re-fitted persona's backstory is written again). 0.8.12: voice follows the line (voiceByGame + alifetalk_voice_lines.txt, spoke pushes carry the line id)
+VERSION = "0.8.14"  # 0.8.14: worldNews (what the person heard about the world: the World map's facts). 0.8.13: npc.age in the prompt, persona.restory (a re-fitted persona's backstory is written again). 0.8.12: voice follows the line (voiceByGame + alifetalk_voice_lines.txt, spoke pushes carry the line id)
 # pre-1.0 NPC voices: with req.voiceByGame the GAME voices each line as it draws it (exact text, only lines that show);
 # the bridge voices its own result only for these (they are not drawn over anyone's head)
 SELF_VOICE_MODES = ("radio", "walkie", "bulletin")
@@ -756,6 +756,10 @@ def context_051b(req):
     pls = req.get("places") or []
     if isinstance(pls, list) and pls:
         out.append("Places your group has named (use these names): " + ", ".join(_s(p, 30) for p in pls[:8] if p) + ".")
+    wn = req.get("worldNews") or []  # 0.8.14: what this person heard about the world (past events, the World map's facts)
+    if isinstance(wn, list) and wn:
+        out.append("What you've heard about the world lately (things that happened, as you heard them; mention only if it comes up or they ask, never invent more): "
+                   + "; ".join(_s(w, 110) for w in wn[:5] if w) + ".")
     if req.get("placeOrder"):
         out.append(f"Right now you're {_s(req.get('placeOrder'), 60)} (they told you to).")
     ac = req.get("activity") or {}

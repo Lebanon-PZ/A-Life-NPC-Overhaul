@@ -160,6 +160,8 @@ end
 
 local broken = false
 function L.install()
+    local m = ALifeLLMTalk
+    if type(m) == "table" and type(m.settings) == "table" and m.settings.wlOn ~= false then return true end -- pre-1.0: the World map's marks replace the layers
     if ISWorldMap == nil or ISWorldMap._alcpLayers then return ISWorldMap ~= nil end
     ISWorldMap._alcpLayers = true
     local render = ISWorldMap.render

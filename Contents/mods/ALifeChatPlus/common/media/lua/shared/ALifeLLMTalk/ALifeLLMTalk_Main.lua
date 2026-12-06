@@ -28,7 +28,7 @@ ALifeLLMTalk = ALifeLLMTalk or {}
 local M = ALifeLLMTalk
 local earlySettings = type(M.settings) == "table" and M.settings or nil -- pre-1.0: shared modules' keys (AA_Side)
 
-M.VERSION = "0.8.13" -- bridge protocol version: the bridge warns when older than this. Mod version is in mod.info.
+M.VERSION = "0.8.14" -- bridge protocol version: the bridge warns when older than this. Mod version is in mod.info.
 M.REQ_FILE = "alifetalk_request.json"
 M.REPLY_FILE = "alifetalk_reply.txt"
 M.STATUS_FILE = "alifetalk_status.txt"

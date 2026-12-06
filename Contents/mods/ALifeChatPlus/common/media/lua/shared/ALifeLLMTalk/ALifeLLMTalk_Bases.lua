@@ -665,11 +665,16 @@ function M.nbExcluded(c, h)
     end
     return nil
 end
-function M.nbHouseScore(c, origin, crewN, h, withLoaded)
+function M.nbHouseScore(c, origin, crewN, h, withLoaded, lean)
     local st = M.nbStatic(c)
     local s = st.static
     local why = {}
     for _, w in ipairs(st.why) do why[#why + 1] = w end
+    -- pre-1.0 building preferences (ALifeBuildPrefs): a place that fits who they are (lean = the group's weights)
+    if type(lean) == "table" and type(ALifeBuildPrefs) == "table" and type(ALifeBuildPrefs.scoreAdd) == "function" then
+        local ok, add, wy = pcall(ALifeBuildPrefs.scoreAdd, c, st, crewN, lean)
+        if ok and tonumber(add) then s = s + tonumber(add); if wy then why[#why + 1] = wy end end
+    end
     local beds = (st.rooms.bedroom or 0)
     if crewN > 2 and beds > 0 and beds * 2 < crewN then s = s - 6; why[#why + 1] = "cramped" end
     local f = withLoaded and loadedFacts(c.bounds) or nil
@@ -685,13 +690,13 @@ function M.nbHouseScore(c, origin, crewN, h, withLoaded)
     s = s - math.floor(dist / 4)
     return s, why, st, f
 end
-function M.nbChooseHouse(origin, crewN, h)
+function M.nbChooseHouse(origin, crewN, h, lean)
     local refused, ranked = {}, {}
     for _, c in ipairs(M.nbCandidates(origin)) do
         local ex = M.nbExcluded(c, h)
         if ex then refused[ex] = (refused[ex] or 0) + 1
         else
-            c.score, c.why, c.static = M.nbHouseScore(c, origin, crewN, h, false)
+            c.score, c.why, c.static = M.nbHouseScore(c, origin, crewN, h, false, lean)
             ranked[#ranked + 1] = c
         end
     end
@@ -699,11 +704,12 @@ function M.nbChooseHouse(origin, crewN, h)
     -- doors / windows / zombies only for the best few (the probe walks the building's squares)
     for i = 1, math.min(4, #ranked) do
         local c = ranked[i]
-        c.score, c.why, c.static, c.facts = M.nbHouseScore(c, origin, crewN, h, true)
+        c.score, c.why, c.static, c.facts = M.nbHouseScore(c, origin, crewN, h, true, lean)
     end
     table.sort(ranked, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.key < b.key end)
     local best = ranked[1]
     if best == nil or best.score < 0 then return nil, refused, ranked end
+    if best.big and type(ALifeBuildPrefs) == "table" and type(ALifeBuildPrefs.finish) == "function" then pcall(ALifeBuildPrefs.finish, best) end -- a wing of a big place
     return best, refused, ranked
 end
 
@@ -1016,7 +1022,9 @@ function M.nbFoundTick(h)
                 if score >= 10 and roll < score then
                     local wp = g.members[1].worldPosition
                     if type(wp) == "table" then
-                        local c, refused = M.nbChooseHouse({ x = wp.x, y = wp.y }, #g.members, h)
+                        local lean = nil
+                        if type(ALifeBuildPrefs) == "table" and type(ALifeBuildPrefs.weightsOf) == "function" then local okW, w = pcall(ALifeBuildPrefs.weightsOf, g.members); if okW then lean = w end end
+                        local c, refused = M.nbChooseHouse({ x = wp.x, y = wp.y }, #g.members, h, lean)
                         M.nbLastDecision.refused = refused
                         if c then
                             local haven, b = M.nbCreate(gid, g.members, c, h, table.concat(why, ", "))

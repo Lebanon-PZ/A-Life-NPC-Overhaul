@@ -134,6 +134,7 @@ end
 -- one step: start a walk-up, or follow the one under way
 function K.tick(player, now)
     if setting("talkApproach") == false or player == nil then return end
+    if type(ALifeUnseen) == "table" and ALifeUnseen.hidden(player) then return end -- Dec 7: invisible = unseen
     local P = ALifeTalkPatch
     if not (fn(P, "claim") and fn(P, "release") and type(P.own) == "table") then return end
     local p = K.pending

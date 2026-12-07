@@ -32,6 +32,13 @@ if type(M.fileKeys) == "table" then
     for _, x in ipairs(M.fileKeys) do if x == "keepKnown" then have = true end end
     if not have then M.fileKeys[#M.fileKeys + 1] = "keepKnown" end
 end
+-- Dec 7: nobody disappears but the dead (patch P.mayVanish / P.saveAll); off = A-Life's own culling and save rules
+if M.settings.keepEveryone == nil then M.settings.keepEveryone = true end
+if type(M.fileKeys) == "table" then
+    local have = false
+    for _, x in ipairs(M.fileKeys) do if x == "keepEveryone" then have = true end end
+    if not have then M.fileKeys[#M.fileKeys + 1] = "keepEveryone" end
+end
 M.keepCfg = { seenTiles = 45, seenEveryMs = 10000 }
 
 -- "known" on our side (the patch adds its own checks: opinion >= 10 either way, introduced, companion, nemesis)

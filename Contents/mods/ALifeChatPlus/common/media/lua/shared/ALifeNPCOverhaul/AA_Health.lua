@@ -48,6 +48,8 @@ function HL.wrap(label, fn)
         return a, b, c, d
     end
     HL.wrapped[fn] = w
+    HL.labelOf = HL.labelOf or setmetatable({}, { __mode = "k" }) -- the all-mods profiler names our handlers by label
+    HL.labelOf[w] = label
     return w
 end
 -- Events.X.Add / Remove, timed
@@ -110,7 +112,8 @@ function HL.off(feature, why)
 end
 -- our console lines: a feature switching itself off is noticed here, so every system is covered
 function HL.noteLine(first)
-    if looksOff(first) then HL.off(featureOf(first), first) end
+    -- only our own tags: other mods' lines can name ProjectALife and say "this session" too (Chad Optimizer)
+    if string.sub(first, 1, 3) == "[AL" and looksOff(first) then HL.off(featureOf(first), first) end
 end
 if not HL.printHooked and type(print) == "function" then
     HL.printHooked = true

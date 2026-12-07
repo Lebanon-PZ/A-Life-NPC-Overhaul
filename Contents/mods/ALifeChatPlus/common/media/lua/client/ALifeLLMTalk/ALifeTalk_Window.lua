@@ -403,6 +403,17 @@ end
 local PeoplePage = page("ALifeTalkPeoplePage", "People", "people",
     tr("TipPeople", "<SIZE:medium> People <LINE> <SIZE:small> Your journal of everyone you've met. Only what you've learned: names they told you, what they said and did, how they seem toward you, when and where you last saw them. <LINE> <LINE> Tick the box at the left of a name to give several people the same order."))
 PeoplePage.filters = { "all", "camp", "party", "lost" }
+-- Sort: by who you take them for (kind, then the group you suspect: ALifeTalk_Suspect), by status, by name. Kept between sessions.
+-- (The grouped list used to live only on the old Relationships window; the People tab here never had it.)
+PeoplePage.SORTS = { "kind", "status", "name" }
+function PeoplePage.sortMode()
+    local m = M.uiPref and M.uiPref("people.sort", "kind") or "kind"
+    for _, k in ipairs(PeoplePage.SORTS) do if k == m then return m end end
+    return "kind"
+end
+function PeoplePage.sortWord(m)
+    return ({ kind = tr("SortKind", "who they seem to be"), status = tr("SortStatus", "status"), name = tr("SortName", "name") })[m]
+end
 local function bookOf(uid) return fn(M, "pb") and M.pb(tostring(uid), false) or nil end
 local function statusOf(uid, e)
     local p = playerOf()
@@ -431,11 +442,46 @@ function PeoplePage:rows()
     for _, uid in ipairs(fn(M, "partyMembers") and M.partyMembers(playerOf()) or {}) do add(uid) end
     for _, r in ipairs(fn(M, "cpPeople") and (M.cpPeople(playerOf()) or {}) or {}) do add(type(r) == "table" and (r.uid or (r.record and r.record.uid)) or r) end
     local order = { party = 1, camp = 2, known = 3, lost = 4, dead = 5 }
+    local mode = PeoplePage.sortMode()
     table.sort(out, function(a, b)
+        if mode == "name" then return a.name < b.name end
         if order[a.status] ~= order[b.status] then return (order[a.status] or 9) < (order[b.status] or 9) end
         return a.name < b.name
     end)
+    if mode == "kind" and fn(M, "peopleGroupRows") and fn(M, "suspectOf") and M.settings.peopleGroups ~= false then
+        local ok, grouped = pcall(self.kindRows, self, out)
+        if ok and type(grouped) == "table" then return grouped end
+    end
     return out
+end
+-- the rows under kind headers (Raiders, Friendly... then "the Riverside Wolves" / "Met near Muldraugh"); what the list
+-- shows is what you could really know (Suspect.lua). Header rows: { header = 1|2, key, label, count, folded }
+function PeoplePage:kindRows(rows)
+    local p = playerOf()
+    local now0 = now()
+    if self.knownAt == nil or now0 - self.knownAt > 3000 or now0 < self.knownAt then -- knownNpcs walks the registry: not every frame
+        self.knownAt = now0
+        self.known = {}
+        for _, n in ipairs(fn(M, "knownNpcs") and M.knownNpcs(p) or {}) do self.known[n.uid] = n end
+    end
+    local pa = type(ProjectALife) == "table" and ProjectALife or {}
+    for _, r in ipairs(rows) do
+        local n = self.known[r.uid]
+        r.dead = r.status == "dead"
+        r.value = n and tonumber(n.value) or 0
+        r.lastN = 0
+        if n then
+            r.record = n.record
+            local inter = fn(M, "interactionsOf") and M.interactionsOf(r.uid) or {}
+            r.lastN = #inter
+        elseif fn(pa.ActorRegistry, "read") then
+            local okR, rec = pcall(pa.ActorRegistry.read, r.uid)
+            r.record = okR and rec or nil
+        end
+        r.fav = fn(M, "isFavorite") and M.isFavorite(r.uid) or false
+        r.indent = nil
+    end
+    return M.peopleGroupRows(rows, p, { openAll = (self.filter or "all") ~= "all" })
 end
 function PeoplePage:createChildren()
     self.sel = self.sel or {}
@@ -457,19 +503,29 @@ function PeoplePage:layoutMore(top, by)
         self.list.doDrawItem = function(list, y, item, alt)
             local r = item.item
             local h = list.itemheight
+            if r.header then -- a kind / group line: click to fold
+                local top = r.header == 1
+                local x0 = top and 2 or 12
+                list:drawRect(x0, y + 1, list:getWidth() - x0 - 4, h - 2, top and 0.35 or 0.18, 0.2, 0.22, 0.25)
+                local gc = top and { 0.84, 0.70, 0.38 } or { 0.87, 0.88, 0.9 }
+                list:drawText((r.folded and "+ " or "- ") .. tostring(r.label) .. "  (" .. tostring(r.count) .. ")", x0 + 4, y + 5, gc[1], gc[2], gc[3], 1, list.font)
+                return y + h
+            end
+            local ind = r.indent == 2 and 14 or (r.indent == 1 and 6 or 0)
             if list.selected == item.index then list:drawRect(0, y, list:getWidth(), h, 0.35, 0.55, 0.45, 0.25) end
             local on = win.sel[r.uid] == true
-            list:drawRectBorder(6, y + math.floor((h - 12) / 2), 12, 12, 0.9, 0.84, 0.7, 0.38)
-            if on then list:drawRect(8, y + math.floor((h - 12) / 2) + 2, 8, 8, 1, 0.84, 0.7, 0.38) end
+            list:drawRectBorder(6 + ind, y + math.floor((h - 12) / 2), 12, 12, 0.9, 0.84, 0.7, 0.38)
+            if on then list:drawRect(8 + ind, y + math.floor((h - 12) / 2) + 2, 8, 8, 1, 0.84, 0.7, 0.38) end
             local c = ({ dead = { 0.5, 0.5, 0.52 }, lost = { 0.6, 0.6, 0.62 }, party = { 0.6, 0.85, 0.5 }, camp = { 0.95, 0.85, 0.6 } })[r.status] or { 0.87, 0.88, 0.9 }
-            list:drawText(r.name, 26, y + 5, c[1], c[2], c[3], 1, list.font)
+            list:drawText(r.name, 26 + ind, y + 5, c[1], c[2], c[3], 1, list.font)
             return y + h
         end
         self.list.onMouseDown = function(list, x, y)
             local row = list:rowAt(x, y)
             if row and row > 0 and list.items[row] then
                 local r = list.items[row].item
-                if x < 22 then win.sel[r.uid] = not win.sel[r.uid] or nil
+                if r.header then M.peopleFold[r.key] = not r.folded; win.listSig = nil; win:refresh(); return true end
+                if x < 22 + (r.indent == 2 and 14 or (r.indent == 1 and 6 or 0)) then win.sel[r.uid] = not win.sel[r.uid] or nil
                 else list.selected = row; win.cur = r.uid; win:refresh() end
             end
             return true
@@ -594,13 +650,15 @@ function PeoplePage:text()
     -- the list (rebuilt when it changes)
     local rows = self:rows()
     local sig = {}
-    for _, r in ipairs(rows) do sig[#sig + 1] = r.uid .. r.status .. r.name end
-    sig = table.concat(sig, "|") .. (self.filter or "")
+    for _, r in ipairs(rows) do
+        if r.header then sig[#sig + 1] = "H" .. tostring(r.key) .. tostring(r.folded) .. tostring(r.count) else sig[#sig + 1] = r.uid .. r.status .. r.name end
+    end
+    sig = table.concat(sig, "|") .. (self.filter or "") .. PeoplePage.sortMode()
     if sig ~= self.listSig and self.list then
         self.listSig = sig
         local keep = self.cur
         self.list:clear()
-        for i, r in ipairs(rows) do self.list:addItem(r.name, r); if r.uid == keep then self.list.selected = i end end
+        for i, r in ipairs(rows) do self.list:addItem(r.header and r.label or r.name, r); if not r.header and r.uid == keep then self.list.selected = i end end
     end
     if self.cur == nil then return DIM .. tr("PeoplePick", "Pick someone on the left. Everyone you've met is here, with what you know about them.") end
     local uid = self.cur
@@ -667,6 +725,15 @@ function PeoplePage:actions()
             local list = win:selected()
             if #list == 0 then if M.momToast then M.momToast(tr("NoneTicked", "Tick the box next to a few names first.")) end; return end
             orderMenu(menuAt(win, btn), list, win) end },
+        { label = tr("BtnSort", "Sort: ") .. PeoplePage.sortWord(PeoplePage.sortMode()),
+            tip = tr("TipPeopleSort", "Sort the list by who they seem to be (the group you suspect them of), by status, or by name."),
+            fn = function(win)
+                local m, nxt = PeoplePage.sortMode(), "kind"
+                for i, k in ipairs(PeoplePage.SORTS) do if k == m then nxt = PeoplePage.SORTS[i % #PeoplePage.SORTS + 1] end end
+                if M.uiSet then M.uiSet("people.sort", nxt) end
+                win.listSig = nil
+                win:buildButtons(); win:layout(); win:refresh()
+            end },
         { label = tr("BtnFullPage", "Their page"), fn = function(win) if win.cur and fn(M, "openRelationship") then M.openRelationship(win.cur) end end },
         { label = tr("BtnJeemPeople", "Jeem: my people"), show = hasJeem, fn = function(win, btn) M.winJeem(menuAt(win, btn), { 20, 45 }) end },
     }

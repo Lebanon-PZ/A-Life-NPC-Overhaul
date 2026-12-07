@@ -843,6 +843,7 @@ M.settingRows = {
     { "threats", "Intimidation: threats work by odds (or backfire)" },
     { "activity", "Daily life: sit, sleep, cook, guard, barricade..." },
     { "keepKnown", "Keep NPCs you know (no culling, same identity)" },
+    { "keepEveryone", "Nobody disappears but the dead (kept through restarts, never culled)" },
     { "turnedReact", "Reactions when a friend turns / is put down" },
     { "woundTalk", "NPCs mention their wounds unprompted" },
     { "woundTalkFreq", "Wound talk frequency (%)", { 0, 25, 50, 100, 200, 300 } },

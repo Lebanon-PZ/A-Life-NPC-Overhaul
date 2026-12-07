@@ -83,12 +83,20 @@ function ALNORWMScanner:clear() self.scanDir = nil; RWMPanel.clear(self) end
 function ALNORWMScanner:scanUp() self.scanDir = 1; self.found = nil end
 function ALNORWMScanner:scanDown() self.scanDir = -1; self.found = nil end
 function ALNORWMScanner:stop() self.scanDir = nil end
+-- game speed (the speed buttons): the scan runs on game time, so 2x/3x/4x scan faster. Unknown/paused reads as 1.
+function RW.speed()
+    local m = 1
+    pcall(function() m = getGameTime():getTrueMultiplier() end)
+    m = tonumber(m) or 1
+    if m < 1 then m = 1 end
+    return m
+end
 -- one scan step (also called by tests): returns "found" | "step" | "off" | nil
 function ALNORWMScanner:step(now)
     local dd = self.deviceData
     if self.scanDir == nil or dd == nil then return nil end
     if not dd:getIsTurnedOn() or (dd:getIsBatteryPowered() and dd:getPower() <= 0) then self.scanDir = nil; return "off" end
-    if now - (self.lastStep or 0) < math.max(50, RB.num("radioScanMs")) then return nil end
+    if now - (self.lastStep or 0) < math.max(12, RB.num("radioScanMs") / RW.speed()) then return nil end
     self.lastStep = now
     if dd:isReceivingSignal() and self.moved then self.scanDir = nil; self.found = dd:getChannel(); self.moved = nil; return "found" end
     local lo, hi = dd:getMinChannelRange(), dd:getMaxChannelRange()
@@ -128,7 +136,7 @@ function ALNORWMScanner:render()
         self:drawRect(x0 + (i - 1) * 7, by + FH - i * 3, 5, i * 3, lit and 1 or 0.3, c[1], c[2], c[3])
     end
     local txt = not on and "off" or (self.scanDir and "scanning..." or (sig > 0 and RW.staticText(sig, math.floor(nowMs() / 400)) or "static"))
-    if self.found and not self.scanDir and sig > 0 then txt = "signal on " .. mhz(self.found) end
+    if self.found and not self.scanDir and sig > 0 then txt = "signal on " .. mhz(self.found) .. ", stay tuned" end
     self:drawText(txt, x0 + 44, by, DIM[1], DIM[2], DIM[3], 1, FONT)
     self:drawText("Signal", x0, by + FH + 2, DIM[1], DIM[2], DIM[3], 0.7, FONT)
 end
@@ -183,6 +191,13 @@ function ALNORWMWho:lines()
         if row.note ~= nil and row.note ~= "" then out[#out + 1] = { "Your note: " .. row.note, 1, 1, 1 } end
     else
         out[#out + 1] = { "Nothing written down for " .. mhz(f) .. ".", DIM[1], DIM[2], DIM[3] }
+    end
+    -- a signal with no name yet: say what to do (a station only gets a name once it speaks)
+    local recv = false
+    pcall(function() recv = dd:getIsTurnedOn() and dd:isReceivingSignal() end)
+    if recv and (row == nil or row.who == nil or row.who == "") then
+        out[#out + 1] = { "Someone is on this channel. Stay tuned: when they speak, who they are is written here.", 1, 0.9, 0.55 }
+        out[#out + 1] = { "Long silence? It may be a news broadcast or a quiet set. Scan on.", DIM[1], DIM[2], DIM[3] }
     end
     local K = ALifeTalkWalkie
     self.here = {}

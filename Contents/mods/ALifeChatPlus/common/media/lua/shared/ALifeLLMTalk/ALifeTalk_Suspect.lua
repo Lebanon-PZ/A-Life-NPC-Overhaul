@@ -59,23 +59,15 @@ function M.suspectGroupOf(n)
     return tostring(fid), name and tostring(name) or nil, band
 end
 
--- groups the player has met as groups (Groups you know: Upkeep.met + Jeem's known factions)
+-- groups the player has been TOLD about: none by default. (Dec 6, Joe: a group's name is only shown when someone of theirs
+-- told you. "Groups you know" (Upkeep.met = someone of theirs was merely seen) and Jeem's known factions (rumours,
+-- standing) are not that: they named the group of every Stranger in the list.) Told = see suspectContext.
 function M.suspectKnownGroups(player)
-    local out = {}
-    pcall(function()
-        local met = ModData.getOrCreate("ALifeChatPlus.Upkeep").met
-        if type(met) == "table" then for f in pairs(met) do out[tostring(f)] = true end end
-    end)
-    pcall(function()
-        local J = ProjectALifeJimmy
-        local key = J.BaseAreas.who(player).key
-        local known = J.StandingService.knownFactions(key)
-        if type(known) == "table" then for _, f in ipairs(known) do out[tostring(f)] = true end end
-    end)
-    return out
+    return {}
 end
 
--- one pass over the rows: which groups you know through someone of theirs you've talked to or been introduced to
+-- one pass over the rows: which groups you know, only through someone of theirs who introduced themselves to you
+-- (A-Life's memory.introducedTo for you). Having talked, been seen, a rumour or a standing does not name a group.
 function M.suspectContext(rows, player)
     local ctx = { known = M.suspectKnownGroups(player), player = player, party = {}, standing = {} }
     if M.partyMembers then
@@ -92,7 +84,7 @@ function M.suspectContext(rows, player)
                 local it = n.record and n.record.memory and n.record.memory.introducedTo
                 if type(it) == "table" then for k, v in pairs(it) do if v and (pkey == nil or tostring(k) == tostring(pkey)) then intro = true; break end end end
             end)
-            if intro or (tonumber(n.lastN) or 0) > 0 then ctx.known[fid] = true end
+            if intro then ctx.known[fid] = true end
         end
     end
     return ctx

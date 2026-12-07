@@ -1,0 +1,6 @@
+name=Mod Profiler
+id=LebanonModProfiler
+author=Lebanon
+modversion=1.0.0
+versionMin=42.21.0
+description=Optional tool. Shows which mods cost you frames: every mod's event handlers, windows and timed actions timed and grouped by mod; a hitch log (each long frame, what ran in it and the scene: zombies, speed, car, place); a history of total use (5 minutes, 1 hour, the session, plus a CSV); event storms; what each game-clock event costs; a network meter per mod; an A/B compare; a mini HUD. Big hitches and a full report go to Zomboid/Lua for bug reports. Open it from the world right-click menu or a key (Options > Mods). Works with any mods. While enabled, other mods' error traces also show this mod's file: the real culprit is the line under it. Turn it off when you're done measuring.

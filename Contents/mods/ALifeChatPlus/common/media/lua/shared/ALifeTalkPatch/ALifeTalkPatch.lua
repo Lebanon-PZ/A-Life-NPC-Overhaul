@@ -71,6 +71,31 @@ P.settings = {
 
 local function PA() return type(ProjectALife) == "table" and ProjectALife or nil end
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
+-- how fast the game clock runs against the clock activity lengths were tuned on (1 = vanilla's default day length at
+-- normal speed). Activity lengths are real ms at that pace and are divided by this, so they last the same GAME time
+-- whatever the day length or speed button. Joe Dec 6: speed buttons left people standing (entry 5); then 15 minute
+-- days (DayLength 1) left them standing 6x longer in game time (a 5 min sit = 8 game hours). Two parts:
+--   speed buttons: GameTime:getTrueMultiplier (paused / unreadable = 1, max 40)
+--   day length: vanilla default minutes per day / this world's (GameTime:getMinutesPerDay; default from
+--   SandboxOptions:getDayLengthMinutesDefault, 90 on 42.21; read from the jar). Unreadable = 1.
+P.baseDayMinutes = 90
+function P.dayFactor()
+    local mpd, base = nil, nil
+    pcall(function() mpd = tonumber(getGameTime():getMinutesPerDay()) end)
+    pcall(function() base = tonumber(getSandboxOptions():getDayLengthMinutesDefault()) end)
+    base = (base ~= nil and base > 0) and base or P.baseDayMinutes
+    if mpd == nil or mpd <= 0 then return 1 end
+    local f = base / mpd
+    if f < 0.05 then f = 0.05 elseif f > 12 then f = 12 end
+    return f
+end
+function P.gameSpeed()
+    local m = 1
+    pcall(function() m = getGameTime():getTrueMultiplier() end)
+    m = tonumber(m) or 1
+    if m < 1 then m = 1 elseif m > 40 then m = 40 end
+    return m * P.dayFactor()
+end
 local function nowMs()
     if type(getTimestampMs) == "function" then return getTimestampMs() end
     return math.floor(os.time() * 1000)
@@ -1711,6 +1736,7 @@ end
 -- activities ------------------------------------------------------------------------------------------------
 function P.activityStart(uid, spec)
     if not P.settings.activity.enabled or type(spec) ~= "table" then return false, "off" end
+    spec.ms = (tonumber(spec.ms) or 600000) / P.gameSpeed()
     local sh, r = shellOf(uid), readRec(uid)
     if sh == nil or r == nil then return false, "not_here" end
     if engaged(uid) or P.companionOf(uid) or busyStance(r) then return false, "busy" end
@@ -1781,6 +1807,18 @@ end
 function P.activityTick(player)
     local pa = PA()
     local now = nowMs()
+    -- the speed changed since they started: what is left of each activity changes with it
+    local sp = P.gameSpeed()
+    if P.actSp ~= sp then
+        local k = (P.actSp or 1) / sp
+        P.actSp = sp
+        local function rescale(t) if type(t) == "table" and (tonumber(t.untilMs) or 0) > now then t.untilMs = now + (t.untilMs - now) * k end end
+        for uid, a in pairs(P.acts) do
+            rescale(a)
+            local c = type(P.own) == "table" and type(P.own.claims) == "table" and P.own.claims[uid] or nil
+            if c ~= nil and c.kind == "activity" then rescale(c) end
+        end
+    end
     for uid, a in pairs(P.acts) do
         -- pre-1.0 MP: hostility is checked against the player nearest the spot (single player: you)
         local player = player
@@ -1960,13 +1998,132 @@ local function anyOpinionRow(record)
     local m = type(record) == "table" and type(record.memory) == "table" and record.memory or nil
     return m ~= nil and type(m.opinion) == "table" and P.hasAny(m.opinion)
 end
+-- Dec 7 (Joe: "NPCs should never disappear, only on death"): a whole group vanished over a save/load. A-Life 42.20
+-- removes living people on purpose in several places, all through two calls we wrap:
+--   * the SAVE (ALifePersistence Persistence.forSave, also run on load): only squads, outposts, your party, a few
+--     persistent crews and peaceful "natural" encounters are written; every other wanderer is session-only and gone
+--     after a restart (A-Life refills the town with new people) -> P.saveAll keeps every living record.
+--   * ActorRegistry.remove / SpawnService.retire with a reason: dormant_ttl (8 h away from players), inside_player_base,
+--     outpost_expired, visitor_done, evicted, egg_* (easter-egg people), vtraffic_fold... -> refused (P.mayVanish).
+-- Still allowed: the dead; admin tools (admin_*, cleanup); render_out (an offline squad folds its members into the
+-- squad they travel with; they come back as themselves by appearance seed, now remembered for everyone);
+-- cars_start_failed (a driver whose car never appeared); faction_off and a faction / profile deleted from the
+-- catalog (the player's own settings); fiesta / towerwar game modes. Player setting keepEveryone (on).
+P.settings.keep.allow = { render_out = true, cleanup = true, cars_start_failed = true, faction_off = true }
+P.settings.keep.allowPrefix = { "admin", "fiesta", "towerwar" }
+P.settings.keep.seedKeep = 1000
+function P.keepEveryoneOn()
+    if P.settings.keep.enabled == false then return false end
+    local v = nil
+    pcall(function() v = ALifeLLMTalk.settings.keepEveryone end)
+    return v ~= false
+end
+function P.mayVanish(record, reason)
+    if not P.keepEveryoneOn() then return true end
+    if type(record) ~= "table" or record.lifecycle == "dead" then return true end
+    local r = tostring(reason or "")
+    if P.settings.keep.allow[r] then return true end
+    for _, pre in ipairs(P.settings.keep.allowPrefix) do
+        if string.sub(r, 1, #pre) == pre then return true end
+    end
+    local pa = PA()
+    local cat = pa and pa.Catalog or nil
+    if fn(cat, "deletedReason") then
+        local ok, gone = pcall(cat.deletedReason, record.factionId, record.profileId)
+        if ok and gone then return true end
+    end
+    return false
+end
+-- SpawnService.retire detaches the body BEFORE Registry.remove: refusing there keeps them standing where they are
+function P.keepRetire(orig, uid, reason, ...)
+    local record = readRec(uid)
+    if record ~= nil and not P.mayVanish(record, reason) then
+        local now = nowMs()
+        if now - (P.keepLogAt[tostring(uid)] or -1e12) >= 600000 then
+            P.keepLogAt[tostring(uid)] = now
+            keepLog("kept " .. tostring(record.memory and record.memory.personName or uid) .. " (" .. tostring(uid)
+                .. ") - A-Life wanted them gone: " .. tostring(reason) .. " (only death removes people)")
+        end
+        P.keepBlocked = (P.keepBlocked or 0) + 1
+        emit("kept", tostring(uid), tostring(reason))
+        return false, "alifetalk_kept"
+    end
+    return orig(uid, reason, ...)
+end
+-- the save keeps every living person (and their open operations); session-only outpost teams load as ordinary people
+function P.saveAll(orig, snapshot, owned, ...)
+    local res = orig(snapshot, owned, ...)
+    if not P.keepEveryoneOn() or type(res) ~= "table" or type(res.records) ~= "table" or type(snapshot) ~= "table"
+        or type(snapshot.records) ~= "table" then return res end
+    local have, added = {}, 0
+    for _, r in ipairs(res.records) do if type(r) == "table" then have[tostring(r.uid)] = true end end
+    for _, r in ipairs(snapshot.records) do
+        if type(r) == "table" and r.uid ~= nil and not have[tostring(r.uid)] and r.lifecycle ~= "dead" then
+            local m = type(r.memory) == "table" and r.memory or nil
+            if m ~= nil and (m.sessionOnly == true or m.outpostSquadId ~= nil) then
+                -- a copy (the saved record may be A-Life's memo of the live one)
+                local c = {}
+                for k, v in pairs(r) do c[k] = v end
+                local cm = {}
+                for k, v in pairs(m) do cm[k] = v end
+                cm.sessionOnly, cm.outpostSquadId = nil, nil
+                c.memory = cm
+                r = c
+            end
+            res.records[#res.records + 1] = r
+            have[tostring(r.uid)] = true
+            added = added + 1
+        end
+    end
+    if added > 0 and type(snapshot.operations) == "table" then
+        local ops, order = {}, {}
+        for id, op in pairs(snapshot.operations) do
+            if type(op) == "table" and have[tostring(op.uid)] then ops[id] = op end
+        end
+        for _, id in ipairs(type(snapshot.operationOrder) == "table" and snapshot.operationOrder or {}) do
+            if ops[id] ~= nil then order[#order + 1] = id end
+        end
+        res.operations, res.operationOrder = ops, order
+    end
+    P.keepSaved = added
+    return res
+end
+function P.installKeepAll()
+    local pa = PA()
+    if pa == nil then return false end
+    local Per, SS = pa.Persistence, pa.SpawnService
+    if not P.installed.saveAll and fn(Per, "forSave") then
+        P.orig.forSave = Per.forSave
+        Per.forSave = function(snapshot, owned, ...)
+            local ok, res = pcall(P.saveAll, P.orig.forSave, snapshot, owned, ...)
+            if ok then return res end
+            log("keep everyone (save) error: " .. tostring(res))
+            return P.orig.forSave(snapshot, owned, ...)
+        end
+        P.installed.saveAll = true
+        log("wrapped Persistence.forSave (everyone alive is saved, not only squads and crews)")
+    end
+    if not P.installed.retire and fn(SS, "retire") then
+        P.orig.spawnRetire = SS.retire
+        SS.retire = function(uid, reason, ...)
+            local ok, a, b = pcall(P.keepRetire, P.orig.spawnRetire, uid, reason, ...)
+            if ok then return a, b end
+            log("keep everyone (retire) error: " .. tostring(a))
+            return P.orig.spawnRetire(uid, reason, ...)
+        end
+        P.installed.retire = true
+        log("wrapped SpawnService.retire (only death removes people)")
+    end
+    return P.installed.saveAll == true
+end
+
 function P.keepRemove(orig, uid, expectedRevision, reason, ...)
     local s = P.settings.keep
     local record = nil
     if s.enabled then
         record = readRec(uid)
         if record ~= nil and record.lifecycle ~= "dead" then
-            if s.reasons[tostring(reason)] and P.isProtected(record) then
+            if (s.reasons[tostring(reason)] and P.isProtected(record)) or not P.mayVanish(record, reason) then
                 local name = tostring(record.memory and record.memory.personName or uid)
                 local now = nowMs()
                 if now - (P.keepLogAt[tostring(uid)] or -1e12) >= 600000 then
@@ -1978,7 +2135,7 @@ function P.keepRemove(orig, uid, expectedRevision, reason, ...)
                 emit("kept", tostring(uid), tostring(reason))
                 return false, "alifetalk_protected"
             end
-            if tostring(reason) == "render_out" and P.isProtected(record) then pcall(P.rememberSeed, record) end
+            if tostring(reason) == "render_out" and (P.isProtected(record) or P.keepEveryoneOn()) then pcall(P.rememberSeed, record) end
         end
     end
     -- everything else goes to A-Life; A-Life Talk snapshots a person it knows first (its menu keeps showing them)
@@ -2262,7 +2419,7 @@ end
 --     Wrap: DecisionLoop.think (one function; the original runs whenever the NPC is not owned).
 --     Master switch: P.settings.own.enabled (false = A-Life drives everybody exactly as before).
 ----------------------------------------------------------------------------------------------------------------
-P.settings.own = { enabled = true, log = true, dangerTiles = 6, hurtDrop = 0.03, coolMs = 8000, maxMs = 1800000,
+P.settings.own = { enabled = true, log = true, dangerTiles = 6, activityDangerTiles = 12, hurtDrop = 0.03, coolMs = 8000, maxMs = 1800000,
     kinds = { listen = true, activity = true, party = true, resident = true, leave = true, approach = true },
     followNear = 2.2, followFar = 4.0, runTiles = 9, lostTiles = 45, retargetMs = 1500, faceMs = 700, pathFails = 3,
     moveTimeoutMs = 25000, holdRadius = 1.6, residentRadius = 8, reassertMs = 4000, arriveTiles2 = 2.3 }
@@ -2318,7 +2475,14 @@ local function targetedSet(now)
 end
 
 -- nil = safe; otherwise a short reason (A-Life takes over again)
-function P.ownDanger(uid, actor, shell, c, now)
+-- how far away a zombie breaks an owned person's activity (they sat, slept or chatted until it was 6 tiles off and were
+-- bitten before A-Life even looked; Joe Dec 6). Player setting ownDangerTiles; the same 12 as an unowned activity.
+function P.ownDangerTiles()
+    local v = nil
+    pcall(function() v = tonumber(ALifeLLMTalk.settings.ownDangerTiles) end)
+    return v or P.settings.own.activityDangerTiles
+end
+function P.ownDanger(uid, actor, shell, c, now, kind)
     uid = tostring(uid)
     local pa, d = PA(), decisions()
     local st = d and type(d.states) == "table" and d.states[uid] or nil
@@ -2330,7 +2494,11 @@ function P.ownDanger(uid, actor, shell, c, now)
         if ok and busy then return "fighting / fleeing" end
     end
     local x, y = pos(shell)
-    if x and P.zombiesNear and P.zombiesNear(x, y, P.settings.own.dangerTiles) > 0 then return "zombies within " .. P.settings.own.dangerTiles .. " tiles" end
+    -- only an idle activity looks this far (the person is sitting about); a companion on the move, a listener, a resident
+    -- keep the close rule
+    local tiles = ((c and c.kind) or kind) == "activity" and P.ownDangerTiles() or P.settings.own.dangerTiles
+    if tiles < P.settings.own.dangerTiles then tiles = P.settings.own.dangerTiles end
+    if x and P.zombiesNear and P.zombiesNear(x, y, tiles) > 0 then return "zombies within " .. tiles .. " tiles" end
     local h = healthOf(shell)
     if h and c and c.hp then
         if h < c.hp - P.settings.own.hurtDrop then return "got hurt" end
@@ -2339,6 +2507,49 @@ function P.ownDanger(uid, actor, shell, c, now)
     local by = targetedSet(now)[shell]
     if by ~= nil then return "targeted by " .. tostring(by) end
     return nil
+end
+
+-- Dec 7 (Joe: new game, groups just sit about, never set off): A-Life makes a group's plan (supply run, shelter,
+-- scavenge, build...) only inside its LEADER's own decision step (42.20 ModulePlan: Plan.evaluate -> Plan.create when
+-- roster.leaderUid == actor.uid; someone alone leads themself). A leader owned for Daily life never got that step, so
+-- the group never planned anything. Rule now: A-Life plans first. A leader gets Daily life only after A-Life looked and
+-- found nothing (Plan.backoff[key], set when Plan.create returns nil: 20 s by day, 5 min at night), and while in it
+-- A-Life gets one step of theirs every planLookMs once that backoff ran out (a plan or a walk then ends the activity:
+-- Activity M.workCalls). Player setting actLetWork (on) covers it; off = the old way.
+P.settings.own.planLookMs = 20000
+local function letWorkOn()
+    local v = nil
+    pcall(function() v = ALifeLLMTalk.settings.actLetWork end)
+    return v ~= false
+end
+-- Plan, key, now when this actor is the one A-Life plans through (their group's leader, or alone); else nil
+function P.planLead(actor)
+    if type(actor) ~= "table" or actor.uid == nil then return nil end
+    local pa = PA()
+    local Plan = pa and pa.GroupPlan or nil
+    if type(Plan) ~= "table" or type(Plan.backoff) ~= "table" or not fn(Plan, "groupKey") or not fn(Plan, "roster") then return nil end
+    if fn(Plan, "enabled") then
+        local ok, on = pcall(Plan.enabled)
+        if ok and on == false then return nil end
+    end
+    local okK, key, grouped = pcall(Plan.groupKey, actor)
+    if not okK or key == nil then return nil end
+    local now = nil
+    if fn(Plan, "nowMs") then pcall(function() now = tonumber(Plan.nowMs()) end) end
+    now = now or nowMs()
+    local okR, roster = pcall(Plan.roster, key, grouped, actor, now)
+    if not okR or type(roster) ~= "table" or tostring(roster.leaderUid) ~= tostring(actor.uid) then return nil end
+    return Plan, key, now
+end
+-- a reason when A-Life's planner has not had its look at this leader yet (Daily life waits); nil = free
+function P.planWaiting(actor)
+    if not letWorkOn() then return nil end
+    local Plan, key, now = P.planLead(actor)
+    if Plan == nil then return nil end
+    if type(Plan.board) == "table" and type(Plan.board[key]) == "table" then return nil end -- a live plan: Activity's aLifeWorking judges it
+    local wait = tonumber(Plan.backoff[key])
+    if wait ~= nil and now < wait then return nil end
+    return "A-Life: leader, plans first"
 end
 
 local function parkState(uid, actor, shell, now, stop)
@@ -2390,7 +2601,7 @@ function P.claim(uid, kind, spec)
         ownLog("refused " .. kind .. " for " .. who(uid, actor) .. ": cooling down after danger", "cool|" .. uid, 10000)
         return false, "cooling down after danger"
     end
-    local danger = P.ownDanger(uid, actor, shell, nil, now)
+    local danger = P.ownDanger(uid, actor, shell, nil, now, kind)
     if danger ~= nil then
         P.own.stats.refused = P.own.stats.refused + 1
         ownLog("refused " .. kind .. " for " .. who(uid, actor) .. ": " .. danger, "danger|" .. uid, 10000)
@@ -2572,6 +2783,12 @@ function P.ownCtl.activity(uid, c, actor, shell, now)
     if a == nil then return "release", "activity gone" end
     local why = P.activityYield(uid, a, c.spec.player)
     if why ~= nil then return "release", why end
+    -- Dec 7: a leader's planner gets its look (one A-Life step) once its "nothing to do" wait ran out
+    if now - (c.lookAt or c.atMs or now) >= P.settings.own.planLookMs and P.planWaiting(actor) ~= nil then
+        c.lookAt = now
+        c.looks = (c.looks or 0) + 1
+        return "pass" -- if their step stood them up, the pose is reasserted next step (reassertMs)
+    end
     local pa = PA()
     local x, y = pos(shell)
     local near = x and (x - (a.x + 0.5)) ^ 2 + (y - (a.y + 0.5)) ^ 2 <= P.settings.own.arriveTiles2
@@ -3214,6 +3431,7 @@ function P.install()
         P.installed.keep = true
         log("wrapped ActorRegistry.remove / create (known NPCs are not culled; squad members keep their identity)")
     end
+    safe(P.installKeepAll) -- Dec 7: nobody vanishes but the dead (save + retire)
     local Life = pa.Lifecycle
     if not P.installed.turn and fn(Life, "stepTurn") then
         P.orig.stepTurn = Life.stepTurn
@@ -3298,6 +3516,8 @@ end
 safe(P.install)
 if type(Events) == "table" then
     if Events.OnGameStart then Events.OnGameStart.Add(function() safe(P.install); P.data = nil; P.store() end) end
+    -- Dec 7: the save wrap must be in before A-Life reads its saved people (Runtime.start at OnGameStart / OnServerStarted)
+    if Events.OnInitGlobalModData then Events.OnInitGlobalModData.Add(function() safe(P.installKeepAll) end) end
     if Events.OnTick then -- 1.3.1: one keep summary ~10 s into the session (after A-Life Talk registered its protectors)
         local t0, done = nil, false
         ALifeHealth.add(Events.OnTick, "ALifeTalkPatch", function()

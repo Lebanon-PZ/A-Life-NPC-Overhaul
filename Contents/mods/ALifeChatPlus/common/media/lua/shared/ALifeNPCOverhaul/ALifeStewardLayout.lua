@@ -61,14 +61,21 @@ LA.ENTRY = { hall = true, hallway = true, entry = true, livingroom = true, garag
 function LA.ctype(c) local t = ""; pcall(function() t = string.lower(tostring(c:getType() or "")) end); return t end
 function LA.roomName(sq)
     local n = nil
-    pcall(function() n = sq:getRoom():getRoomDef():getName() end)
-    if n == nil then pcall(function() n = sq:getRoom():getName() end) end
+    pcall(function()
+        local room = sq:getRoom()
+        if room == nil then return end -- outdoors: indexing nil logs an error even inside pcall
+        local def = room:getRoomDef()
+        if def then n = def:getName() end
+        if n == nil then n = room:getName() end
+    end)
     return n and string.lower(tostring(n)) or nil
 end
 function LA.roomBox(sq)
     local b = nil
     pcall(function()
-        local def = sq:getRoom():getRoomDef()
+        local room = sq:getRoom()
+        local def = room and room:getRoomDef()
+        if def == nil then return end
         b = { x1 = def:getX(), y1 = def:getY(), x2 = def:getX2() - 1, y2 = def:getY2() - 1, z = sq:getZ() }
     end)
     return b

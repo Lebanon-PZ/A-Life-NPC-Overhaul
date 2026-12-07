@@ -46,6 +46,7 @@ WL.DEFAULTS = {
     wlContact = true,        -- news reaches you only at camp or by walkie (off = anywhere)
     wlAwayH = 12,            -- hours away before coming home gets a "while you were away" letter
     wlSeeTiles = 40,         -- how close you must pass to see a camp yourself
+    wlEmptyTiles = 20,       -- how close you must be, and see the spot, to say a place stood empty
     wlOwnEyes = true,        -- your own sightings update the map
     wlOpportunities = true,  -- fallen camps, caravans, the dead thick somewhere, graves
     wlHordeAt = 160,         -- percent: how thick the dead must be (Brain 5 places) to go on the map
@@ -59,6 +60,9 @@ WL.DEFAULTS = {
     wlNew = true,            -- "NEW" on marks you haven't had on screen yet
     wlDetailZoom = 0,        -- the when / who line shows from this map zoom in (0 = always; the map opens at 18)
     wlClusterZoom = 15,      -- four or more marks close together show as one below this zoom (0 = never)
+    wlColorKind = true,      -- marks are coloured by what they are (camp, takeover, fight, threat...), not by who told you
+    wlSizeKind = true,       -- bigger news is written bigger
+    wlStack = true,          -- marks that would overlap on your screen are written one under the other (judged at the current zoom)
 }
 WL.ROWS = {
     { "wlOn", "World map: what your camp knows goes on your map as notes, with a World window (history, groups, pins)" },
@@ -70,6 +74,7 @@ WL.ROWS = {
     { "wlContact", "World map: news reaches you only at camp or by walkie" },
     { "wlAwayH", "World map: hours away before a 'while you were away' letter", { 6, 12, 24, 48 } },
     { "wlSeeTiles", "World map: how close you pass to see a camp yourself (tiles)", { 25, 40, 60 } },
+    { "wlEmptyTiles", "World map: how close you must be to see a place stand empty (tiles)", { 12, 20, 30 } },
     { "wlOwnEyes", "World map: what you see yourself updates the map" },
     { "wlOpportunities", "World map: fallen camps, caravans, hordes and graves go on the map" },
     { "wlHordeAt", "World map: how thick the dead must be to go on the map (percent)", { 130, 160, 200 } },
@@ -83,6 +88,9 @@ WL.ROWS = {
     { "wlNew", "World map: NEW on marks you haven't seen yet" },
     { "wlDetailZoom", "World map: zoom from which the when / who line shows (0 = always)", { 0, 15, 17, 19 } },
     { "wlClusterZoom", "World map: below this zoom, crowded marks show as one (0 = never)", { 0, 13, 15, 17 } },
+    { "wlColorKind", "World map: colour marks by what they are (off: by who told you)" },
+    { "wlSizeKind", "World map: bigger news is written bigger" },
+    { "wlStack", "World map: marks that would overlap are written one under the other" },
 }
 K.reg(WL.DEFAULTS, WL.ROWS, "Groups, trade and the world")
 local function set(k) return K.set(WL.DEFAULTS, k) end
@@ -271,6 +279,16 @@ function WL.visible(f, p, key)
     end
     return true
 end
+-- the key the player really has on the map (vanilla KeybindId.MAP, M by default; never a guess), or nil
+function WL.mapKeyName()
+    local name = nil
+    pcall(function()
+        local k = getCore():getKey(KeybindId.MAP)
+        if k ~= nil and k ~= 0 then name = Keyboard.getKeyName(k) end
+    end)
+    if type(name) == "string" and name ~= "" then return name end
+    return nil
+end
 -- in touch: you learn everything the camp heard since. why: "camp" | "walkie"
 WL.BIG = { threat = 6, fell = 5, took = 5, fight = 4, camp = 3, news = 3, grave = 3, horde = 2, caravan = 1, pin = 0 }
 function WL.sync(player, why)
@@ -296,7 +314,8 @@ function WL.sync(player, why)
             for i = 1, math.min(3, #fresh) do lines[#lines + 1] = fresh[i].t end
             letter(player, "While you were away, your people heard " .. (#fresh == 1 and "one thing" or (#fresh .. " things")) .. ". " .. table.concat(lines, ". ") .. ". It's on your map.")
         elseif not p.firstLetter and flag("wlFirstLetter") then
-            letter(player, "Your people mark what they hear about the world on your map: who lives where, who fell, who fought. Open your map (W) to see it.")
+            local mk = WL.mapKeyName()
+            letter(player, "Your people mark what they hear about the world on your map: who lives where, who fell, who fought. Open your map" .. (mk and (" (" .. mk .. ")") or "") .. " to see it.")
         end
         p.firstLetter = true
         if p.weekPend then letter(player, p.weekPend); p.weekPend = nil end
@@ -535,6 +554,22 @@ end
 -- W12 your own eyes
 ----------------------------------------------------------------------------------------------------------------
 local FIELDS = { "x", "y", "str", "crew", "food", "mood", "hostile", "wealth", "stage", "walls", "name" }
+-- can this player really see the spot (x, y) right now, within maxTiles? Real sight: the square is loaded and in view
+-- (vanilla IsoGridSquare:isCouldSee(playerNum), the call the game's own cursors use). Someone who teleported next to a
+-- camp, or stands behind a wall, has seen nothing (Joe Dec 6: "live here" then "are gone" in minutes, nobody on screen).
+-- Where the engine can't answer (a server), the distance alone decides, as before.
+function WL.sees(player, x, y, maxTiles)
+    local px, py = pxy(player)
+    if px == nil or x == nil then return false end
+    if maxTiles ~= nil and d2(px, py, x, y) > maxTiles * maxTiles then return false end
+    if type(isServer) == "function" and isServer() then return true end
+    local ok, seen = pcall(function()
+        local sq = getCell():getGridSquare(math.floor(x), math.floor(y), math.floor(player:getZ()))
+        if sq == nil then return false end
+        return sq:isCouldSee(player:getPlayerNum()) == true
+    end)
+    return ok and seen == true
+end
 function WL.eyesFor(player, h)
     if not flag("wlOwnEyes") then return 0 end
     local px, py = pxy(player)
@@ -549,7 +584,7 @@ function WL.eyesFor(player, h)
         if id ~= "you" and type(k) == "table" and tonumber(k.x) and d2(px, py, k.x, k.y) <= r * r then
             local o = fn(M, "nbOf") and M.nbOf(id) or nil
             local fid = "camp:" .. id
-            if o and o.status == "active" and d2(px, py, o.x, o.y) <= r * r then
+            if o and o.status == "active" and d2(px, py, o.x, o.y) <= r * r and WL.sees(player, o.x, o.y) then
                 if B and fn(B, "truth") and fn(B, "learn") and h - (tonumber(k.h) or 0) > 2 then
                     local t = B.truth(id)
                     if t then
@@ -559,7 +594,7 @@ function WL.eyesFor(player, h)
                         n = n + 1
                     end
                 end
-            elseif (o == nil or o.status ~= "active") then
+            elseif (o == nil or o.status ~= "active") and WL.sees(player, k.x, k.y, num("wlEmptyTiles")) then
                 local f = WL.store().facts[fid]
                 if f and f.gone == nil then
                     WL.gone(fid, "no longer true: you saw the place empty", key)
@@ -577,7 +612,7 @@ function WL.eyesFor(player, h)
     end
     -- camps you didn't know about
     for _, o in ipairs(fn(M, "nbActive") and M.nbActive() or {}) do
-        if not o.isCamp and not o.outpostOf and tonumber(o.x) and kn[tostring(o.id)] == nil and d2(px, py, o.x, o.y) <= r * r and B and fn(B, "truth") and fn(B, "learn") and c then
+        if not o.isCamp and not o.outpostOf and tonumber(o.x) and kn[tostring(o.id)] == nil and d2(px, py, o.x, o.y) <= r * r and WL.sees(player, o.x, o.y) and B and fn(B, "truth") and fn(B, "learn") and c then
             local t = B.truth(o.id)
             if t then
                 local fields = {}

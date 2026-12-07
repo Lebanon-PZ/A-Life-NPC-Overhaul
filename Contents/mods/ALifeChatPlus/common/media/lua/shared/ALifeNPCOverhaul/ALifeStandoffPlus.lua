@@ -51,6 +51,8 @@ P.DEFAULTS = {
     standoffJoin = true,        -- someone who likes you a lot may lower arms and join
     standoffJoinOpinion = 60,   -- ... this much
     standoffAnswerTiles = 30,   -- pre-1.0: your answer reaches a crew in a stand-off with you this far (A-Life: 14, shout 25; its crews call from 30)
+    standoffAutoOpen = true,    -- Dec 7: their question opens with the answers showing (A-Life: a closed "[MMB] answer" chip)
+    standoffSayPick = true,     -- Dec 7: the answer you pick is said over your head
 }
 P.FILE_KEYS = {}
 for k in pairs(P.DEFAULTS) do P.FILE_KEYS[#P.FILE_KEYS + 1] = k end

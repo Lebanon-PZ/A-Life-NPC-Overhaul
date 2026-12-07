@@ -57,6 +57,8 @@ K.ROWS = {
     { "standoffJoin", "Stand-offs: someone who likes you a lot may lower their gun and join" },
     { "standoffJoinOpinion", "Stand-offs: ... how much they must like you", { 40, 60, 80 } },
     { "standoffAnswerTiles", "Stand-offs: your answer reaches them this far, typed or picked (tiles)", { 14, 20, 30, 40 } },
+    { "standoffAutoOpen", "Stand-offs: their question opens with your answers showing (off = A-Life's small middle-click chip)" },
+    { "standoffSayPick", "Stand-offs: the answer you pick is said over your head" },
 }
 function K.addRows()
     if type(M.settingRows) == "table" then

@@ -77,6 +77,15 @@ U.KINDS = { { "camp", "Camps" }, { "took", "Takeovers" }, { "fight", "Fights" },
 U.KIND_OF = { camp = "camp", took = "took", fight = "fight", threat = "threat", fell = "chance", caravan = "chance", horde = "chance", grave = "chance", news = "took",
     chance = "chance", ways = "ways" }
 U.off = U.off or {}
+-- colour by what it is (dark enough to read on the map's paper); size by how big the news is (shared WL.BIG weights)
+U.KCOL = { camp = { 0.08, 0.42, 0.18 }, took = { 0.78, 0.38, 0.04 }, fight = { 0.72, 0.14, 0.10 }, threat = { 0.86, 0.04, 0.04 },
+    fell = { 0.45, 0.18, 0.55 }, caravan = { 0.10, 0.32, 0.70 }, horde = { 0.18, 0.40, 0.40 }, grave = { 0.38, 0.38, 0.40 },
+    news = { 0.40, 0.26, 0.10 }, chance = { 0.62, 0.48, 0.05 }, ways = { 0.30, 0.22, 0.62 } }
+U.BIG = { threat = 6, fell = 5, took = 5, fight = 4, camp = 3, news = 3, grave = 3, horde = 2, caravan = 1, chance = 2, ways = 1 }
+function U.sizeOf(k)
+    if setting("wlSizeKind", true) == false then return 1 end
+    return 0.85 + 0.07 * (U.BIG[k] or 2)
+end
 
 ----------------------------------------------------------------------------------------------------------------
 -- W2 our marks on the vanilla map (placed list kept in the save, so we know our own after a reload)
@@ -119,7 +128,6 @@ local function removeSpec(sym, p)
     end
 end
 local function layerOf(sym, ink)
-    if ink == "radio" then return "text-street" end
     local l = nil
     pcall(function() l = sym:getDefaultTextLayerID() end)
     return l
@@ -137,8 +145,10 @@ local function addText(sym, text, layer, x, y, rgb, a, scale, ax, ay, minZ, maxZ
     return s ~= nil
 end
 local function addSpec(sym, p)
-    local scale = ISMap.SCALE * (tonumber(setting("wlMarkScale", 100)) or 100) / 100
-    local rgb = U.INK[p.ink] or U.INK.you
+    local sz = tonumber(p.sz) or 1
+    local scale = ISMap.SCALE * (tonumber(setting("wlMarkScale", 100)) or 100) / 100 * sz
+    local rgb = p.rgb or U.INK[p.ink] or U.INK.you
+    local d = tonumber(p.d) or 0   -- stacked: how far down (in lines of base text) this mark is written from the spot
     local a = p.alpha or 1
     local layer = layerOf(sym, p.ink)
     local minZ = tonumber(p.minZ) or 0
@@ -147,13 +157,14 @@ local function addSpec(sym, p)
         pcall(function()
             local s = sym:addTexture(p.tex, p.x, p.y)
             s:setRGBA(rgb[1], rgb[2], rgb[3], a)
-            s:setAnchor(1.0, 0.5)
+            s:setAnchor(1.0, 0.5 - d / math.max(0.5, sz * 1.2))
             s:setScale(scale)
             if minZ > 0 then s:setMinZoom(minZ) end
         end)
     end
-    addText(sym, p.t1, layer, p.x, p.y, rgb, a, scale, 0.0, 1.0, minZ, nil)
-    if p.t2 then addText(sym, p.t2, layer, p.x, p.y, rgb, a * 0.85, scale * 0.8, 0.0, 0.0, math.max(minZ, detail), nil) end
+    -- anchors are fractions of the text's own height: moving a text down d lines moves its anchor up d / height
+    addText(sym, p.t1, layer, p.x, p.y, rgb, a, scale, 0.0, 1.0 - d / sz, minZ, nil)
+    if p.t2 then addText(sym, p.t2, layer, p.x, p.y, rgb, a * 0.85, scale * 0.8, 0.0, 0.0 - d / (0.8 * sz), math.max(minZ, detail), nil) end
     if p.cl then addText(sym, p.cl, layer, p.x, p.y, U.INK.you, 1, scale, 0.5, 0.5, nil, tonumber(p.clZ)) end
     U.stats.placed = U.stats.placed + 1
 end
@@ -161,11 +172,85 @@ local function specOf(m)
     local old = string.find(tostring(m.a), "week", 1, true) or string.find(tostring(m.a), "long", 1, true)
     local alpha = (m.ink == "rumour") and 0.6 or 1
     if old and setting("wlFade", true) ~= false then alpha = alpha * 0.6 end
+    local rgb = setting("wlColorKind", true) ~= false and U.KCOL[m.k] or nil
     return { v = m.v, x = m.x, y = m.y, t1 = tostring(m.t), t2 = ((m.new and setting("wlNew", true) ~= false) and "NEW - " or "") .. tostring(m.a) .. ", " .. tostring(m.s),
-        tex = U.STAMP[m.k], ink = m.ink, alpha = alpha }
+        tex = U.STAMP[m.k], ink = m.ink, alpha = alpha, rgb = rgb, sz = U.sizeOf(m.k), k = m.k }
 end
 local function sameSpec(a, b)
     return a and b and a.v == b.v and a.t1 == b.t1 and a.t2 == b.t2 and a.ink == b.ink and a.alpha == b.alpha and a.minZ == b.minZ and a.cl == b.cl
+        and a.rgb == b.rgb and a.sz == b.sz and a.d == b.d
+end
+-- how big a placed mark really is on screen right now (the engine's own display box, as vanilla's symbol tools read it):
+-- width of its widest line, height above (title) and below (small line) the spot. nil = not placed yet / unreadable.
+local function measure(sym, p)
+    local w, h1, h2 = nil, nil, nil
+    pcall(function()
+        local i1 = findSym(sym, "t", p.t1, p.x, p.y)
+        if i1 ~= nil then
+            local s = sym:getSymbolByIndex(i1)
+            w, h1 = s:getDisplayWidth(), s:getDisplayHeight()
+        end
+        local i2 = p.t2 and findSym(sym, "t", p.t2, p.x, p.y) or nil
+        if i2 ~= nil then
+            local s = sym:getSymbolByIndex(i2)
+            w = math.max(w or 0, s:getDisplayWidth())
+            h2 = s:getDisplayHeight()
+        end
+    end)
+    if tonumber(w) == nil or tonumber(h1) == nil then return nil end
+    return { w = w, h1 = h1, h2 = tonumber(h2) or 0 }
+end
+-- marks whose boxes would overlap on screen are written one under the other (biggest news on top), never on top of each
+-- other. Judged from each mark's UNSHIFTED box (so stacking itself never changes who overlaps) at the current zoom;
+-- unmeasured marks use a guess until the next pass. Returns id -> lines down from the spot.
+function U.stack(want, list, map)
+    local out = {}
+    if setting("wlStack", true) == false or map == nil then return out end
+    local api = map.mapAPI
+    local boxes = {}
+    for _, m in ipairs(list) do
+        local p = want[m.id]
+        if p ~= nil then
+            local ux, uy = nil, nil
+            pcall(function() ux, uy = api:worldToUIX(m.x, m.y), api:worldToUIY(m.x, m.y) end)
+            if tonumber(ux) and tonumber(uy) then
+                local me = p.m or { w = 9 * #tostring(p.t1), h1 = 34, h2 = 22 }
+                boxes[#boxes + 1] = { id = m.id, k = m.k, x1 = ux - 6, x2 = ux + me.w + 6, y1 = uy - me.h1 - 6, y2 = uy + me.h2 + 6 }
+            end
+        end
+    end
+    -- overlapping boxes (and chains of them) form one stack
+    local group = {}
+    for i = 1, #boxes do group[i] = i end
+    local function find(i) while group[i] ~= i do group[i] = group[group[i]]; i = group[i] end return i end
+    for i = 1, #boxes do
+        for j = i + 1, #boxes do
+            local a, b = boxes[i], boxes[j]
+            if a.x1 < b.x2 and b.x1 < a.x2 and a.y1 < b.y2 and b.y1 < a.y2 then group[find(j)] = find(i) end
+        end
+    end
+    local stacks = {}
+    for i, b in ipairs(boxes) do
+        local g = find(i)
+        stacks[g] = stacks[g] or {}
+        table.insert(stacks[g], b)
+    end
+    for _, members in pairs(stacks) do
+        if #members > 1 then
+            table.sort(members, function(a, b)
+                local x, y = U.BIG[a.k] or 2, U.BIG[b.k] or 2
+                if x ~= y then return x > y end
+                return tostring(a.id) < tostring(b.id)
+            end)
+            local used = 0
+            for _, b in ipairs(members) do
+                out[b.id] = used
+                local p = want[b.id]
+                used = used + (p.sz or 1) * 1.8 + 0.5
+            end
+        end
+    end
+    return out
 end
 -- one pass: our marks match what you know (adds, updates, takes off, notices what you rubbed off)
 function U.sync(force)
@@ -204,6 +289,13 @@ function U.sync(force)
             end
         end
     end
+    -- what is on screen now: each placed mark's real size, then who overlaps whom
+    for id, p in pairs(want) do
+        local old = placed[id]
+        if old and not old.erased then p.m = measure(sym, old) or old.m end
+    end
+    local down = U.stack(want, list, map)
+    for id, p in pairs(want) do p.d = down[id] or 0 end
     -- off: gone, filtered, or no longer known
     for id, p in pairs(placed) do
         if want[id] == nil and not p.erased then removeSpec(sym, p); placed[id] = nil end
@@ -355,6 +447,20 @@ function U.addButtons(map)
     bp:shrinkWrap(0, 0, nil)
     bp:setX(map.width - 10 - bp.width)
     map.alcpWorldBtn = b
+    -- the strip handle: the news count. Click = World window, drag = move the strip, right-click = spots
+    local pill = ISButton:new(0, 14, 80, HS + 8, "No news", map, nil)
+    pill:initialise(); pill:instantiate()
+    pill.onMouseDown = U.pillDown
+    pill.onMouseMove = U.pillMove
+    pill.onMouseMoveOutside = U.pillMove
+    pill.onMouseUp = U.pillUp
+    pill.onMouseUpOutside = U.pillUpOutside
+    pill.onRightMouseDown = function() return true end
+    pill.onRightMouseUp = U.pillRight
+    pill.alcpMap = map
+    if type(AA_Tip) == "table" and fn(AA_Tip, "own") then pcall(AA_Tip.own, pill, "News. Click: the World window. Drag: move this strip. Right-click: pick a spot.") end
+    map:addChild(pill)
+    map.alcpPill = pill
     -- the strip: kind filters
     map.alcpChips = {}
     local x = 0
@@ -378,6 +484,101 @@ function U.chipLook(map)
         c.textColor = off and { r = 0.4, g = 0.38, b = 0.33, a = 1 } or { r = 0.91, g = 0.9, b = 0.88, a = 1 }
     end
 end
+-- where the strip sits (Joe Dec 6: other map mods use the top centre too, e.g. A-Qo-Life's toggle + caption).
+-- spots: auto (top; bottom when a known top-centre mod is on), top, bottom, left (a column), custom (dragged; kept as
+-- fractions of the map so it survives a resolution change). Saved per save in the UI store, chosen in game.
+U.SPOTS = { { "auto", "Auto" }, { "top", "Top centre" }, { "bottom", "Bottom centre" }, { "left", "Left side (column)" } }
+function U.topTaken()
+    return type(AQoLife) == "table"
+end
+function U.spot()
+    local st = U.uiStore()
+    local s = st.stripPos
+    if s ~= "top" and s ~= "bottom" and s ~= "left" and s ~= "custom" then s = "auto" end
+    if s == "auto" then s = U.topTaken() and "bottom" or "top" end
+    return s, st
+end
+-- lay the strip out: items = list of widths; returns list of {x, y}
+function U.stripLayout(map, widths, h)
+    local s, st = U.spot()
+    local out = {}
+    local vert = (s == "left") or (s == "custom" and st.vert == true)
+    local total = 0
+    for i, w in ipairs(widths) do total = total + w + (i > 1 and 8 or 0) end
+    local colW = 0
+    for _, w in ipairs(widths) do colW = math.max(colW, w) end
+    local colH = #widths * (h + 4)
+    local x, y
+    if s == "top" then x, y = math.floor((map.width - total) / 2), 14
+    elseif s == "bottom" then
+        x, y = math.floor((map.width - total) / 2), map.height - h - 20
+        -- vanilla button bar (bottom right): sit above it if the row would run into it
+        local bp = map.buttonPanel
+        if bp and tonumber(bp.x) and x + total > bp.x - 8 then y = math.min(y, bp.y - h - 8) end
+    elseif s == "left" then x, y = 14, math.floor(map.height * 0.22)
+    else
+        x, y = math.floor((tonumber(st.sx) or 0.3) * map.width), math.floor((tonumber(st.sy) or 0.1) * map.height)
+    end
+    local maxX = map.width - (vert and colW or total) - 4
+    local maxY = map.height - (vert and colH or h) - 4
+    x = math.max(4, math.min(maxX, x)); y = math.max(4, math.min(maxY, y))
+    for i, w in ipairs(widths) do
+        out[i] = { x, y }
+        if vert then y = y + h + 4 else x = x + w + 8 end
+    end
+    return out, s
+end
+function U.setSpot(s)
+    local st = U.uiStore()
+    st.stripPos = s
+    if s ~= "custom" then st.vert = nil end
+end
+function U.pillDown(self, x, y)
+    self.alcpDrag = true
+    self.alcpMoved = 0
+    self.pressed = true
+    return true
+end
+function U.pillMove(self, dx, dy)
+    if not self.alcpDrag then return end
+    self.alcpMoved = (self.alcpMoved or 0) + math.abs(dx) + math.abs(dy)
+    if self.alcpMoved < 5 then return end
+    local map = self.alcpMap
+    if map == nil then return end
+    local st = U.uiStore()
+    if st.stripPos ~= "custom" then
+        local s = U.spot()
+        st.vert = (s == "left") or nil
+        st.stripPos = "custom"
+    end
+    local nx, ny = self:getX() + dx, self:getY() + dy
+    st.sx = math.max(0, math.min(1, nx / math.max(1, map.width)))
+    st.sy = math.max(0, math.min(1, ny / math.max(1, map.height)))
+    self:setX(nx); self:setY(ny)
+end
+function U.pillUp(self, x, y)
+    local click = self.alcpDrag and (self.alcpMoved or 0) < 5
+    self.alcpDrag = false
+    self.pressed = false
+    if click then U.toggle() end
+    return true
+end
+function U.pillUpOutside(self, x, y)
+    self.alcpDrag = false
+    self.pressed = false
+end
+function U.pillRight(self, x, y)
+    local ctx = ISContextMenu.get(0, self:getAbsoluteX() + x, self:getAbsoluteY() + y)
+    local cur = U.uiStore().stripPos or "auto"
+    for _, kv in ipairs(U.SPOTS) do
+        local id = kv[1]
+        ctx:addOption((cur == id and "* " or "") .. "News strip: " .. kv[2], nil, function() U.setSpot(id) end)
+    end
+    if cur == "custom" then
+        ctx:addOption("News strip: " .. (U.uiStore().vert and "lay it in a row" or "stack it in a column"), nil, function() local st = U.uiStore(); st.vert = not st.vert or nil end)
+    end
+    return true
+end
 function U.renderMap(map)
     U.sync(false)
     local st = view("wlStatus", {})
@@ -385,20 +586,26 @@ function U.renderMap(map)
     local count = tonumber(st.newN) or 0
     local label = count > 0 and (count .. " new") or "No news"
     local cw = tw(FONT_S, label) + 16
-    local chipsW = map.alcpChipsW or 0
     local contact = st.away and ("Away from camp. Last news reached you " .. tostring(st.last) .. ".") or (st.contact and "At camp: you hear what your people hear." or "")
     local kw = contact ~= "" and (tw(FONT_S, contact) + 20) or 0
-    local total = cw + 8 + chipsW + 8 + kw
-    local x = math.floor((map.width - total) / 2)
-    local y = 14
-    map:drawRect(x, y, cw, HS + 8, count > 0 and 0.95 or 0.8, count > 0 and 0.71 or 0.15, count > 0 and 0.33 or 0.15, count > 0 and 0.04 or 0.16)
-    map:drawText(label, x + 8, y + 4, 1, 1, 1, 1, FONT_S)
-    local cx = x + cw + 8
-    for _, c in ipairs(map.alcpChips or {}) do c:setX(cx); c:setY(y); cx = cx + c.width + 6 end
+    local h = HS + 8
+    local widths = { cw }
+    for _, c in ipairs(map.alcpChips or {}) do widths[#widths + 1] = c.width end
+    if kw > 0 then widths[#widths + 1] = kw end
+    local at = U.stripLayout(map, widths, h)
+    local pill = map.alcpPill
+    if pill then
+        if pill.title ~= label then pill:setTitle(label) end
+        pill:setWidth(cw)
+        if not pill.alcpDrag or (pill.alcpMoved or 0) < 5 then pill:setX(at[1][1]); pill:setY(at[1][2]) end
+        pill.backgroundColor = count > 0 and { r = 0.71, g = 0.33, b = 0.04, a = 0.95 } or { r = 0.15, g = 0.15, b = 0.16, a = 0.8 }
+        pill.backgroundColorMouseOver = count > 0 and { r = 0.8, g = 0.4, b = 0.08, a = 1 } or { r = 0.24, g = 0.24, b = 0.26, a = 0.9 }
+    end
+    for i, c in ipairs(map.alcpChips or {}) do c:setX(at[i + 1][1]); c:setY(at[i + 1][2]) end
     if kw > 0 then
-        local kx = x + cw + 8 + chipsW + 8
-        map:drawRect(kx, y, kw, HS + 8, STRIP_BG.a, STRIP_BG.r, STRIP_BG.g, STRIP_BG.b)
-        map:drawText(contact, kx + 10, y + 4, 0.91, 0.9, 0.88, 1, FONT_S)
+        local p = at[#at]
+        map:drawRect(p[1], p[2], kw, h, STRIP_BG.a, STRIP_BG.r, STRIP_BG.g, STRIP_BG.b)
+        map:drawText(contact, p[1] + 10, p[2] + 4, 0.91, 0.9, 0.88, 1, FONT_S)
     end
     -- the W button shows the count
     local b = map.alcpWorldBtn

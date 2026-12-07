@@ -80,6 +80,7 @@ function R.step(now)
     local e = fn(F, "look") and F.look(now) or nil
     local p = you()
     if e == nil or p == nil then R.cur = nil; return nil end
+    if type(ALifeUnseen) == "table" and ALifeUnseen.hidden(p) then R.cur = nil; return nil end -- Dec 7: invisible = unseen
     local aiming = false
     pcall(function() aiming = p:isAiming() == true end)
     if R.cur == nil or R.cur.uid ~= e.uid then R.cur = { uid = e.uid, since = now } end

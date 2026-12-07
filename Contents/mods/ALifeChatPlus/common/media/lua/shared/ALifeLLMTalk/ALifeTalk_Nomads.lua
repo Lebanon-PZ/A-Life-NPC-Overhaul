@@ -361,10 +361,24 @@ local function pickCrew(b, n)
     return out
 end
 function M.opFound(b, h)
-    local cfg = M.opCfg
-    local crewN = tonumber(b.crewN) or 0
     local spot = M.opFindSpot(b, h)
     if spot == nil then return nil end
+    return M.opSend(b, spot, h)
+end
+-- Dec 7: may this group found an outpost now? (opDaily's own checks, without the day roll; ALifeRealOutposts asks too)
+function M.opReady(b, h)
+    local cfg = M.opCfg
+    if M.settings.outposts == false or type(b) ~= "table" or b.status ~= "active" then return false end
+    if b.airport or b.road or b.outpostOf or b.isCamp then return false end
+    if (tonumber(b.crewN) or 0) < cfg.minCrew or (tonumber(b.morale) or 0) < 50 then return false end
+    if (tonumber(b.food) or 0) / math.max(1, tonumber(b.crewN) or 1) < 3 then return false end
+    if h - (tonumber(b.opLastH) or -1e9) < cfg.everyH then return false end
+    return outpostsOf(b) < math.min(2, 1 + math.floor(((tonumber(b.crewN) or 0) - cfg.minCrew) / 3))
+end
+-- send 2-3 of the group's own people to hold spot ({ c = candidate, what = words }); returns the new group + who went
+function M.opSend(b, spot, h)
+    local cfg = M.opCfg
+    local crewN = tonumber(b.crewN) or 0
     local go = pickCrew(b, crewN >= 8 and 3 or 2)
     if #go < 2 or crewN - #go < cfg.keepHome then return nil end
     local ok, haven2, o = pcall(M.nbCreate, "outpost:" .. tostring(b.id), go, spot.c, h, "sent by " .. tostring(b.name) .. " to hold the " .. spot.what)
@@ -397,7 +411,7 @@ function M.opFound(b, h)
     M.opStats.founded = M.opStats.founded + 1
     M.nbScanCache = nil
     log(tostring(b.name) .. " sent " .. #go .. " to the " .. spot.what .. " (" .. tostring(o.id) .. "), " .. food .. " food, " .. ammo .. " ammo")
-    return o
+    return o, go
 end
 local function parentOf(o)
     local st, seen, id = M.nbStore(), 0, o.outpostOf

@@ -31,6 +31,22 @@ end
 setting("activityLog", true)
 setting("guardDaily", true) -- Dec 2: Jeem guards on post may do Daily life...
 setting("guardRoam", 3)     -- ...but never further than this (tiles) from their post
+setting("ownDangerTiles", 12) -- Dec 6: a zombie this close ends whatever idle thing someone is doing (patch: P.ownDangerTiles)
+setting("actLetWork", true) -- Dec 6: Daily life never stops someone A-Life has on the road or at work (M.aLifeWorking)
+setting("actWorkHard", true) -- Dec 7: surviving is work: chores before leisure by day, no sitting about on the road
+setting("actLeisurePct", 35) -- ... leisure (sit, read, chat, cards, smoke...) this much as likely by day (percent)
+setting("actRestSec", 120)   -- ... seconds at normal pace between one activity and the next (was 45)
+if type(M.settingRows) == "table" then
+    local have, have2 = false, false
+    for _, r in ipairs(M.settingRows) do if r[1] == "ownDangerTiles" then have = true elseif r[1] == "actLetWork" then have2 = true end end
+    if not have then M.settingRows[#M.settingRows + 1] = { "ownDangerTiles", "Idle people notice a zombie this many tiles away (they stop sitting and fight)", { 6, 9, 12, 16, 20 } } end
+    if not have2 then M.settingRows[#M.settingRows + 1] = { "actLetWork", "Daily life waits for real work: nobody sits down mid-trip, mid-job or mid-scavenge, and group leaders get to plan first" } end
+    local rows = {}
+    for _, r in ipairs(M.settingRows) do rows[r[1]] = true end
+    if not rows.actWorkHard then M.settingRows[#M.settingRows + 1] = { "actWorkHard", "Daily life: surviving is work: chores before leisure by day, nobody sits about on the road" } end
+    if not rows.actLeisurePct then M.settingRows[#M.settingRows + 1] = { "actLeisurePct", "... leisure by day this much as likely (percent)", { 15, 35, 60, 100 } } end
+    if not rows.actRestSec then M.settingRows[#M.settingRows + 1] = { "actRestSec", "... seconds between one activity and the next (at normal pace)", { 45, 120, 240 } } end
+end
 
 local function PA() return type(ProjectALife) == "table" and ProjectALife or nil end
 local function fn(t, name) return type(t) == "table" and type(t[name]) == "function" end
@@ -179,7 +195,29 @@ function M.actWeights(uid, l, c, ctx)
         if c.night then add("sleep", 40) end
     end
     if c.storm or c.rain > 0.5 then w.chop, w.garden = nil, nil end
+    -- Dec 7 (Joe: "we are surviving, we have to work hard"): by day chores first, leisure much less; evenings
+    -- (19-21) unwind as before; the body and the heart (tired, hurt, hungry, grief, fear) are not touched
+    if M.settings.actWorkHard ~= false and not c.night and not (c.hour >= 19 and c.hour < 22) then
+        local lp = clamp((tonumber(M.settings.actLeisurePct) or 35) / 100, 0, 1)
+        for kind in pairs(M.actLeisure) do if w[kind] then w[kind] = w[kind] * lp end end
+        for kind in pairs(M.actChores) do if w[kind] then w[kind] = w[kind] * 1.5 end end
+    end
     return w
+end
+M.actLeisure = { sit = true, read = true, write = true, chat = true, cards = true, smoke = true, drink = true, exercise = true }
+M.actChores = { tinker = true, clean = true, chop = true, garden = true, scavenge = true, watch = true, guard = true, barricade = true }
+-- Dec 7: away from any home (no camp, haven, shelter, outpost) by day = on the road: they keep going (A-Life's plans)
+function M.actOnRoad(record, c)
+    if M.settings.actWorkHard == false or type(record) ~= "table" or (type(c) == "table" and c.night) then return nil end
+    local m = type(record.memory) == "table" and record.memory or {}
+    if m.encounter == "camp" or m.havenId ~= nil or m.shelterBuildingId ~= nil or m.outpostId ~= nil then return nil end
+    if type(m.jimmyResident) == "table" then return nil end -- a Jeem resident lives somewhere
+    if fn(M, "settlerHome") and M.settlerHome(tostring(record.uid)) then return nil end -- one of your camp
+    return "on the road: no time to sit about"
+end
+function M.actRestMs()
+    if M.settings.actWorkHard == false then return M.actCfg.restMs end
+    return math.max(10, tonumber(M.settings.actRestSec) or 120) * 1000
 end
 
 function M.actContext(uid, l, c)
@@ -332,7 +370,50 @@ function M.guardSpot(post, seed)
     return pick(list, seed)
 end
 
+-- Dec 6 (Joe: day 17, people stand about for hours, no bases): A-Life has this person doing real work, so Daily life
+-- must not take them (a started activity pauses A-Life's decision step: a trip, a job or a scavenge stops dead, for
+-- everyone within 45 tiles of you). Read from A-Life itself (42.20 source):
+--   record.activity: "moving" (ALifeDecisionLoop / ModuleTravel startMovement), "working" (ModuleFortify),
+--   "scavenging" (ModuleScavengeRun, BodyLoot) - set through ActorRegistry.setActivity
+--   their group's loaded plan (ModulePlan: Plan.board[Plan.groupKey(actor)], stages talk / go / work / stop / done):
+--   any stage but done is a trip in progress. A-Life's Plan.sweep throws a plan away when no member's step has run
+--   for PlanData timing.staleMs (300000 = 5 real min): a group sat down by us for one sit / sleep lost its trip
+--   ("released"). A rest stop (stop) is A-Life's own rest; it still needs their step, so it counts too.
+-- Setting actLetWork (on). nil = free.
+M.aLifeWorkActs = { moving = "on the move", working = "working", scavenging = "scavenging" }
+M.aLifePlanBusy = { talk = true, go = true, work = true, stop = true }
+function M.aLifeWorking(record)
+    if M.settings.actLetWork == false or type(record) ~= "table" then return nil end
+    local act = record.activity
+    if type(act) == "string" and M.aLifeWorkActs[act] then return "A-Life: " .. M.aLifeWorkActs[act] end
+    local pa = PA()
+    local Plan = pa and pa.GroupPlan or nil
+    if type(Plan) == "table" and type(Plan.board) == "table" and fn(Plan, "groupKey") then
+        local okK, key = pcall(Plan.groupKey, record)
+        local plan = okK and key ~= nil and Plan.board[key] or nil
+        if type(plan) == "table" and M.aLifePlanBusy[tostring(plan.stage)] then
+            return "A-Life: group trip (" .. tostring(plan.kind or "plan") .. ", " .. tostring(plan.stage) .. ")"
+        end
+    end
+    return nil
+end
+-- Dec 7 (Joe: new game, groups only sit about): A-Life plans a group's trip only in its leader's own step; a leader in
+-- Daily life never planned. A leader (or someone alone) waits until A-Life looked and found nothing (patch P.planWaiting).
+function M.aLifePlanFirst(record)
+    if M.settings.actLetWork == false then return nil end
+    local P = patch()
+    if not fn(P, "planWaiting") then return nil end
+    local ok, why = pcall(P.planWaiting, record)
+    return ok and why or nil
+end
+
 M.actBoarded = {}
+-- game speed: activities, rests and retries run on it (fast-forward must not leave people standing)
+function M.actSpeed()
+    local P = patch()
+    if fn(P, "gameSpeed") then return P.gameSpeed() end
+    return 1
+end
 function M.startActivity(l, kind, now, opts)
     opts = opts or {}
     local P = patch()
@@ -369,16 +450,17 @@ function M.startActivity(l, kind, now, opts)
         spec.preset = def.alt or nil -- this A-Life build doesn't have it
     end
     spec.player = ALifeSide.you()
+    local sp = M.actSpeed()
     local ok, why = P.activityStart(uid, spec)
     if not ok then skipped(uid, kind .. " refused by the patch: " .. tostring(why)); return false, why end
     M.actStats.started = M.actStats.started + 1
     M.actLog("started " .. actName(uid) .. ": " .. kind .. " (" .. (spec.seat and "on a seat" or (def.bed and spec.anchor and "in a bed")
         or (def.window and spec.anchor and "at a window") or (spec.anchor and "at a spot") or "right here") .. ", pose "
-        .. tostring(spec.preset or "none") .. ", " .. math.floor(def.ms / 60000) .. " min, "
+        .. tostring(spec.preset or "none") .. ", " .. math.floor(def.ms / 60000) .. " min at normal pace = " .. math.floor(def.ms / sp / 1000) .. " s now, "
         .. (why == "owned" and "patch drives them (A-Life step paused)" or "A-Life hold order") .. ")")
     local at = spec.anchor
     if at == nil then local sx, sy, sz = pos(l.shell); if sx then at = { x = sx, y = sy, z = sz or 0 } end end
-    M.activities[uid] = { at = at, kind = kind, words = def.words, untilMs = now + def.ms, startMs = now, partner = opts.partner }
+    M.activities[uid] = { at = at, kind = kind, words = def.words, untilMs = now + def.ms / sp, startMs = now, partner = opts.partner }
     if M.logInteraction and (hash(uid .. kind .. math.floor(now / 3600000)) % 4 == 0) then pcall(M.logInteraction, uid, "Started " .. def.words, nil, nil, "event") end
     -- an ambient line now and then
     if def.line and (hash(uid .. now) % 100) < 22 and M.say then
@@ -458,6 +540,16 @@ function M.guardEnded(uid, a)
     if fn(P, "activityStop") then P.activityStop(uid, "guard duty") end
     return true
 end
+-- a running activity ends when A-Life calls them to real work (their group's trip started while they sat)
+function M.workCalls(uid)
+    local pa = PA()
+    local r = fn(pa and pa.ActorRegistry, "read") and pa.ActorRegistry.read(uid) or nil
+    local why = M.aLifeWorking(r)
+    if why == nil then return false end
+    local P = patch()
+    if fn(P, "activityStop") then P.activityStop(uid, why) end
+    return true
+end
 function M.activityTick(now)
     if M.settings.activity == false or not M.worldHere() then return end
     local P = patch()
@@ -470,10 +562,13 @@ function M.activityTick(now)
     for uid, a in pairs(M.activities) do
         if type(P.acts) == "table" and P.acts[uid] == nil then
             M.activities[uid] = nil
-            M.actRestUntil[uid] = now + M.actCfg.restMs
+            M.actRestUntil[uid] = now + M.actRestMs() / M.actSpeed()
         elseif M.guardEnded(uid, a) then
             M.activities[uid] = nil
-            M.actRestUntil[uid] = now + M.actCfg.restMs
+            M.actRestUntil[uid] = now + M.actRestMs() / M.actSpeed()
+        elseif M.workCalls(uid) then -- Dec 6: their group set off / went to work: they get up and go with it
+            M.activities[uid] = nil
+            M.actRestUntil[uid] = now + M.actRestMs() / M.actSpeed()
         else
             live = live + 1
             if a.partner and a.kind == "chat" and now - (a.bondAt or a.startMs) >= 120000 and M.pairBump then
@@ -524,6 +619,9 @@ function M.activityTickFor(now, player)
         -- Dec 4: a stance the patch's activityStart refuses anyway (Jeem residents stand "garrison"): skip here, so they
         -- aren't chosen and refused every minute ("chosen 8, started 0, skipped ... busy" in every log)
         elseif fn(P, "busyStance") and P.busyStance(l.record) then whyNot = "on post (" .. tostring(m.stance) .. ")"
+        elseif M.aLifeWorking(l.record) ~= nil then whyNot = M.aLifeWorking(l.record) -- (cheap: two table reads)
+        elseif M.aLifePlanFirst(l.record) ~= nil then whyNot = M.aLifePlanFirst(l.record)
+        elseif M.actOnRoad(l.record, c) ~= nil then whyNot = M.actOnRoad(l.record, c)
         elseif fn(pa.Talk, "stance") and pa.Talk.stance(l.record, player) == "hostile" then whyNot = "hostile to you" end
         local idle = whyNot == nil and not M.activities[uid] and now >= (M.actRestUntil[uid] or 0)
         if whyNot ~= nil and not M.activities[uid] then skipped(uid, whyNot) end
@@ -549,11 +647,15 @@ function M.activityTickFor(now, player)
                 local ok = M.startActivity(l, kind, now, { partner = partner and tostring(partner.record.uid) or nil })
                 if ok then
                     started = started + 1
-                    if partner then
+                    -- Dec 7: the partner is taken only when A-Life has nothing for them either
+                    if partner and (M.aLifeWorking(partner.record) ~= nil or M.aLifePlanFirst(partner.record) ~= nil) then
+                        skipped(tostring(partner.record.uid), M.aLifeWorking(partner.record) or M.aLifePlanFirst(partner.record))
+                        M.activities[uid].partner = tostring(partner.record.uid)
+                    elseif partner then
                         local ok2 = M.startActivity(partner, kind, now, { partner = uid })
                         if not ok2 then M.activities[uid].partner = tostring(partner.record.uid) end
                     end
-                else M.actRestUntil[uid] = now + 30000 end
+                else M.actRestUntil[uid] = now + 30000 / M.actSpeed() end
             end
         end
     end

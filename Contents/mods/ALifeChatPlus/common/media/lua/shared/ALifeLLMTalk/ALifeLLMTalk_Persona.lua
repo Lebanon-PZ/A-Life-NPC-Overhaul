@@ -427,8 +427,14 @@ function M.installOpinionHook()
     local op = pa and pa.NpcOpinion
     if not fn(op, "adjust") or op.adjust == M.wrappedAdjust then return false end
     local orig = op.adjust
-    M.origAdjust = orig
+    -- Dec 7: invisible / ghost mode = unseen: no opinion change for you but what they feel (ALifeUnseen, entry 17)
+    local function unseen(player) return type(ALifeUnseen) == "table" and type(ALifeUnseen.blocks) == "function" and ALifeUnseen.blocks(player) end
+    M.origAdjust = function(record, player, ...)
+        if unseen(player) then return false end
+        return orig(record, player, ...)
+    end
     M.wrappedAdjust = function(record, player, delta, why, extra)
+        if unseen(player) then return false end
         local isPlayer, before = false, nil
         pcall(function()
             isPlayer = player ~= nil and type(record) == "table" and record.uid ~= nil and type(delta) == "number"

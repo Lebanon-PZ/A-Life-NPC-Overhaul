@@ -55,7 +55,10 @@ end
 function D.roomOf(x, y, z)
     local r = nil
     pcall(function()
-        local def = sqAt(x, y, z):getRoom():getRoomDef()
+        local sq = sqAt(x, y, z)
+        local room = sq and sq:getRoom()
+        local def = room and room:getRoomDef()
+        if def == nil then return end
         r = tostring(def:getX()) .. ":" .. tostring(def:getY()) .. ":" .. tostring(z or 0)
     end)
     return r

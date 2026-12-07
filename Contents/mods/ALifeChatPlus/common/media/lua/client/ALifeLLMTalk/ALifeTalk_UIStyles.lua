@@ -341,6 +341,102 @@ function M.uiButton(b)
     return ok and drew == true
 end
 
+----------------------------------------------------------------------------------------------------------------
+-- A-Life's journal (our tabs live inside it, ALifeJournalTabs). A-Life draws the frame, heading, tabs, key chips and
+-- buttons itself with ProjectALife.UI2Chrome; the style used to reach only our pages inside. When the style is not
+-- "A-Life", those Chrome calls made for the journal window draw in the chosen style instead (other A-Life windows
+-- keep A-Life's look). Same sizes and hit boxes, only the paint changes.
+----------------------------------------------------------------------------------------------------------------
+function St.journalOn(el)
+    return type(el) == "table" and el.Type == "ALifeUI2Journal" and St.id() ~= "alife" and St.sync() ~= "alife"
+end
+local function jText(el, label, x, y, c, a, font)
+    el:drawText(tostring(label), x, y, c.r, c.g, c.b, a, font)
+end
+local function jFont(Ch, font, label)
+    local w = 0
+    pcall(function() w = Ch.boldWidth(font, label, 0) end)
+    return w
+end
+function St.skinJournal()
+    local PA = ProjectALife
+    local Ch, Kit = type(PA) == "table" and PA.UI2Chrome or nil, type(PA) == "table" and PA.UI2Kit or nil
+    if type(Ch) ~= "table" or type(Kit) ~= "table" or Ch._uiStyleJournal then return Ch ~= nil and Ch._uiStyleJournal == true end
+    Ch._uiStyleJournal = true
+    local o = { window = Ch.window, heading = Ch.heading, closeKey = Ch.closeKey, tab = Ch.tab, keyChip = Ch.keyChip, button = Ch.button }
+    local function headH(font) return math.max(Ch.px(30), Kit.fontH(font or UIFont.Medium) + Ch.px(10)) end
+    Ch.window = function(el, x, y, w, h, a, opt)
+        if not St.journalOn(el) then return o.window(el, x, y, w, h, a, opt) end
+        local id = St.applied
+        local hh = Ch.px(22) + headH() + Ch.px(8)
+        local keepH, keepT = S.headerH, el.title
+        S.headerH, el.title = hh, ""
+        local ok = false
+        if id == "overhaul" then
+            T.box(el, 0, 0, w, h, S.bg, S.border, a)
+            T.box(el, 1, 1, w - 2, hh, S.header, nil, a)
+            el:drawRect(1, hh, w - 2, 1, 0.8 * a, S.border.r, S.border.g, S.border.b)
+            el:drawRect(8, 7, 3, hh - 14, a, S.accent.r, S.accent.g, S.accent.b)
+            ok = true
+        elseif St.chrome[id] then
+            local good, drew = pcall(St.chrome[id], el, a)
+            ok = good and drew == true
+        end
+        S.headerH, el.title = keepH, keepT
+        if not ok then return o.window(el, x, y, w, h, a, opt) end
+    end
+    Ch.heading = function(el, x, y, label, a, font, edge)
+        if not St.journalOn(el) then return o.heading(el, x, y, label, a, font, edge) end
+        font = font or UIFont.Medium
+        local h = headH(font)
+        local w = jFont(Ch, font, label) + Ch.px(26)
+        local c = St.applied == "overhaul" and S.accent or S.text
+        jText(el, label, x + Ch.px(13), y + math.floor((h - Kit.fontH(font)) / 2), c, a, font)
+        return w, h
+    end
+    Ch.closeKey = function(el, x, y, h, label, a)
+        if not St.journalOn(el) then return o.closeKey(el, x, y, h, label, a) end
+        local font = UIFont.Small
+        local w = math.max(h, jFont(Ch, font, label) + Ch.px(14))
+        local fx = x - w
+        el:drawRect(fx, y, w, h, 0.9 * a, S.header.r, S.header.g, S.header.b)
+        el:drawRectBorder(fx, y, w, h, a, S.border.r, S.border.g, S.border.b)
+        jText(el, label, fx + math.floor((w - jFont(Ch, font, label)) / 2), y + math.floor((h - Kit.fontH(font)) / 2), S.dim, a, font)
+        return fx, w
+    end
+    Ch.tab = function(el, x, y, w, h, label, on, a, font)
+        if not St.journalOn(el) then return o.tab(el, x, y, w, h, label, on, a, font) end
+        font = font or UIFont.Small
+        local bg = on and S.select or S.panel
+        el:drawRect(x, y, w, h, (bg.a or 1) * a, bg.r, bg.g, bg.b)
+        local c = on and S.text or S.dim
+        jText(el, label, x + math.floor((w - jFont(Ch, font, label)) / 2), y + math.floor((h - Kit.fontH(font)) / 2), c, on and a or 0.8 * a, font)
+        if on then el:drawRect(x, y + h - 2, w, 2, a, S.accent.r, S.accent.g, S.accent.b) end
+    end
+    Ch.keyChip = function(el, x, y, size, label, a, font, quiet)
+        if not St.journalOn(el) then return o.keyChip(el, x, y, size, label, a, font, quiet) end
+        font = font or UIFont.Small
+        el:drawRect(x, y, size, size, 0.9 * a, S.header.r, S.header.g, S.header.b)
+        el:drawRectBorder(x, y, size, size, (quiet and 0.6 or 1) * a, S.border.r, S.border.g, S.border.b)
+        jText(el, label, x + math.floor((size - jFont(Ch, font, label)) / 2), y + math.floor((size - Kit.fontH(font)) / 2), S.dim, a, font)
+    end
+    Ch.button = function(el, x, y, w, h, label, kind, hot, a, font, off, zoom)
+        if not St.journalOn(el) then return o.button(el, x, y, w, h, label, kind, hot, a, font, off, zoom) end
+        font = font or UIFont.Small
+        if off then a = a * 0.45 end
+        local bg = hot and F and F.C and F.C.cardHi or S.panel
+        el:drawRect(x, y, w, h, (bg.a or 1) * a, bg.r, bg.g, bg.b)
+        local e = kind ~= nil and S.accent or S.border
+        el:drawRectBorder(x, y, w, h, a, e.r, e.g, e.b)
+        local text = tostring(label or "")
+        if text ~= "" then
+            jText(el, text, x + math.floor((w - jFont(Ch, font, text)) / 2), y + math.floor((h - Kit.fontH(font)) / 2), kind ~= nil and S.accent or S.text, a, font)
+        end
+    end
+    return true
+end
+if type(Events) == "table" and Events.OnGameStart then Events.OnGameStart.Add(function() pcall(St.skinJournal) end) end
+
 St.apply(St.id())
 print("[ALifeUIStyles] ready pre-1.0: window styles " .. table.concat(St.NAMES, " / ") .. " (uiStyle=" .. tostring(St.id()) .. ")")
 return St

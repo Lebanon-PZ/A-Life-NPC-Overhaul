@@ -2,6 +2,44 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 6 2026, MAJOR: the Steward, the camp runs itself (docs/PLAN-STEWARD.md H1-H11, Joe's 4 picks + storage ask;
+  test_pre1_steward_h1/h2/h3/h4/h6/h7/h8/h9/h10/mp.lua, old fails / new passes; not played). New files (shared, world
+  side): ALifeSteward, ALifeStewardLayout, ALifeStewardStorage, ALifeStewardFarm, ALifeStewardRuns, ALifeStewardFood,
+  ALifeStewardWalls, ALifeStewardWinter, ALifeStewardForage. Hooks: G.placeAs + storage / composter / rain collector
+  42.21 recipe fallbacks in ALifeGhostBuild, the Steward's pick in ALifeExpeditions.abstractHaul.
+  H1 a Steward camp role (one person; the camp picks the steadiest if you don't, never behind your back after you
+  clear it; camp of one = none, said once). A ledger of real counts from Jeem's stores (unloaded = last count): food
+  days, water (stores + barrels), fire fuel by weight, meds, seeds per crop (vanilla seed names), petrol, beds, store
+  fullness per kind, rotten / turning food, tools by tag, items the recipes need. Spoken as cues, never numbers. A
+  daily pass at stewardHour (+ short passes after founding / a trip home) picks up to stewardProjects things; skill
+  = look-ahead and fewer misses (a miss is spoken when it bites); cautious / idle natures. One Brain's dial: Off =
+  only talks, Advisor = in-base work happens, trips are a card, Run it = all goes, told after. One report letter a
+  day. Talk: "what do we need?"; the AI Steward knows the books.
+  H2 + H11 layout at founding through Jeem's own records: stores by room + container type (vanilla container
+  names), the drop box, a woodlot on the thickest trees, a haul & sort area, a body zone + Jeem dump in the far
+  corner. Your marks win; a Steward mark you remove stays off. Private: Camp > Steward > "Mine, leave it" and the
+  room you sleep in: never a store, never hauled from. Haul & sort never empties a store or a private container.
+  H3 storage grows: a packed store -> a crate (or a small metal locker for weapons / ammo / meds when they can weld)
+  plan in that room, on free floor away from doors, by what the camp can build; built -> marked as that store.
+  Shelves left out (they need a wall; facing needs the build cursor).
+  H4 farming from scratch: a patch on vanilla-diggable ground in the grounds, sized by mouths and seed; a camp job
+  digs (vanilla plow, real time, noise, never with a player near) and sows one real seed from the store per furrow
+  (vanilla seed call, sow months, rotation). H5 water: barrels counted, the farm's water spot set, a RainCollector
+  plan when short. Bucket runs to rivers not built.
+  H6 scavenge by need: the worst shortage picks the unlooted building whose rooms fit (ALifeDerelict.expected),
+  nearest first; a real Jeem scavenge trip as the camp, never the Steward or the last guard, willing people only,
+  no-go past stewardRunRisk (Brain 5 trip cost); an off-map trip loots exactly that pick; home = a report.
+  H7 compost: a composter at the base becomes the compost store, else a Composter plan out back; food turning and
+  no cook -> the best cook without a role. Drying / canning food not built (vanilla racks dry leather and herbs).
+  H8 fortify: the NPC walls flood-fill now runs for your yard: fence plans across the gaps + a gate when there's no
+  way out; never on a tile you planned; wide open = said. The main house's ground-floor windows get boarded as a
+  camp job (A-Life's OutpostBuilder.barricadeWindow, as NPC groups do): planks + 2 nails a plank out of the stores for
+  real, a hammer, hammering time + vanilla noise; never your bedroom's windows; a failed try puts it all back.
+  H9 winter: firewood days vs a target by month -> someone on Jeem's woodcutter (or branches) job; generator fill
+  low + no petrol -> said; cold coming + too few clothes -> said.
+  H10 real foraging: Jeem's branches / twigs / stones only find what vanilla's forage table gives on the ground
+  within stewardForageTiles (every Jeem base); no ground = nothing, said once.
+  Unverified, guarded: fence plan facing (N edge = 2, W edge = 1, the cursor's WNES order). 47 new settings (steward*).
 - Dec 5 2026 (3), MAJOR: the world on your map (docs/PLAN-WORLD-MAP.md W1-W19, Joe's picks in two rounds + mockup;
   test_pre1_worldmap.lua 66 pass / old fails; buildprefs, brain 1-5, trade, dec4, fancy, power, fortress, region
   suites pass; not played). New files ALifeWorldMap.lua, ALifeWorldMapAct.lua (shared), ALifeWorldMapUI.lua (client).

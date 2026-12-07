@@ -51,6 +51,11 @@ end
 function E.abstractHaul(m, back)
     local D, Ms = ALifeDerelict, missions()
     if back <= 0 or not fn(D, "lootNear") or Ms == nil then return {} end
+    -- pre-1.0 Steward (H6): a trip the Steward sent for something it's short of loots the buildings it picked for that
+    if type(m.stewardAim) == "table" and fn(ALifeStewardRuns, "lootAim") then
+        local ok, types, got = pcall(ALifeStewardRuns.lootAim, m, back)
+        if ok and type(types) == "table" then E.stats.looted = E.stats.looted + (tonumber(got) or 0); return types end
+    end
     local J = ProjectALifeJimmy
     local R = J and J.Residents
     local b = R and fn(R, "bounds") and R.bounds(m.baseId) or nil

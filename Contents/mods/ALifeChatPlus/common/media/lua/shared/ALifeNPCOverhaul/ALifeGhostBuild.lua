@@ -110,6 +110,12 @@ G.FALLBACK = {
     LogWall = { time = 200, items = { { types = { "Base.Log" }, n = 4 }, { types = { "Base.RippedSheets", "Base.RippedSheetsDirty", "Base.Twine", "Base.Rope", "Base.SheetRope" }, n = 4 } }, tools = {} },
     SandbagWall = { time = 80, items = { { types = { "Base.Sandbag" }, n = 3 } }, tools = {} },
     BarbedWireFence = { time = 200, skill = { "Woodwork", 5 }, items = { { types = { "Base.BarbedWire" }, n = 1 } }, tools = { { "Base.Hammer", "Base.HammerStone", "Base.BallPeenHammer", "Base.ClubHammer" } } },
+    -- pre-1.0 Steward storage (generated/entities/furniture + outdoors, read Dec 5): free-standing ones only
+    Wood_Crate_Lvl1 = { time = 50, skill = { "Woodwork", 3 }, items = { { types = { "Base.Plank" }, n = 4 }, { types = { "Base.Nails" }, n = 4 } }, tools = { { "Base.Hammer", "Base.HammerStone", "Base.BallPeenHammer", "Base.ClubHammer" } } },
+    Metal_Crate_Lvl1 = { time = 50, skill = { "MetalWelding", 3 }, items = { { types = { "Base.BlowTorch" }, n = 4, uses = true }, { types = { "Base.SmallSheetMetal" }, n = 2 }, { types = { "Base.SheetMetal" }, n = 2 }, { types = { "Base.ScrapMetal" }, n = 1 }, { types = { "Base.WeldingRods" }, n = 4, uses = true } }, tools = {} },
+    Metal_LockerSmall_Lvl1 = { time = 50, skill = { "MetalWelding", 5 }, items = { { types = { "Base.BlowTorch" }, n = 4, uses = true }, { types = { "Base.SmallSheetMetal" }, n = 4 }, { types = { "Base.MetalPipe" }, n = 3 }, { types = { "Base.Hinge" }, n = 2 }, { types = { "Base.WeldingRods" }, n = 4, uses = true } }, tools = {} },
+    Composter = { time = 200, skill = { "Woodwork", 6 }, items = { { types = { "Base.Plank" }, n = 4 }, { types = { "Base.Nails" }, n = 4 } }, tools = { { "Base.Hammer", "Base.HammerStone", "Base.BallPeenHammer", "Base.ClubHammer" } } },
+    RainCollector = { time = 50, skill = { "Woodwork", 3 }, items = { { types = { "Base.Plank" }, n = 4 }, { types = { "Base.Nails" }, n = 4 }, { types = { "Base.Garbagebag" }, n = 4 } }, tools = { { "Base.Hammer", "Base.HammerStone", "Base.BallPeenHammer", "Base.ClubHammer" } } },
 }
 
 -- the game's object info for a build entity (vanilla SpriteConfigManager.GetObjectInfoList, as the build menu does)
@@ -399,6 +405,29 @@ function G.place(player, a)
     local plan = { id = "g" .. d.seq, type = t.id, stage = 1, x = x, y = y, z = z, nSprite = nSprite, north = a.north == true,
         sprite = type(a.sprite) == "string" and string.sub(a.sprite, 1, 80) or nil, by = playerKey(player), h = hours(),
         state = "waiting", why = nil, need = nil, work = 0, builder = nil, hooks = {} }
+    d.list[#d.list + 1] = plan
+    transmit()
+    return plan
+end
+-- pre-1.0 (Steward, docs/PLAN-STEWARD.md H3): a plan the camp makes itself, with no player at hand. The same tile rules
+-- (type, square, most plans, one per tile and facing) and inside box (the base's outline + ghostBaseTiles) instead of a
+-- player's range. Owner = the camp ("steward", the Steward's uid on it). You see it like any plan and can cancel it.
+function G.placeAs(uid, a, box)
+    if G.setting("ghostBuild") == false then return nil, "off" end
+    if type(a) ~= "table" or type(box) ~= "table" then return nil, "bad" end
+    local t = G.typeOf(a.type)
+    if t == nil then return nil, "type" end
+    local x, y, z = math.floor(tonumber(a.x) or -1), math.floor(tonumber(a.y) or -1), math.floor(tonumber(a.z) or 0)
+    if x < 0 or y < 0 or z < 0 or z > 7 then return nil, "bad" end
+    local pad = G.num("ghostBaseTiles")
+    if x < box.x1 - pad or x > box.x2 + pad or y < box.y1 - pad or y > box.y2 + pad then return nil, "outside" end
+    local d = G.store()
+    if #d.list >= G.num("ghostMax") then return nil, "full" end
+    local nSprite = math.floor(tonumber(a.nSprite) or 1)
+    for _, p in ipairs(d.list) do if p.x == x and p.y == y and p.z == z and p.kind ~= "down" then return nil, "taken" end end
+    d.seq = d.seq + 1
+    local plan = { id = "g" .. d.seq, type = t.id, stage = 1, x = x, y = y, z = z, nSprite = nSprite, north = a.north == true,
+        by = "steward", steward = tostring(uid or ""), h = hours(), state = "waiting", why = nil, need = nil, work = 0, builder = nil, hooks = {} }
     d.list[#d.list + 1] = plan
     transmit()
     return plan

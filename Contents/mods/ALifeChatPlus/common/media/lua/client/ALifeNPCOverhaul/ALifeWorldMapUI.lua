@@ -70,9 +70,12 @@ U.stats = U.stats or { placed = 0, removed = 0, erased = 0, passes = 0, clicks =
 U.INK = { you = { 0.129, 0.129, 0.129 }, scout = { 0.156, 0.188, 0.49 }, trader = { 0.06, 0.39, 0.17 }, radio = { 0.1, 0.1, 0.1 },
     rumour = { 0.2, 0.2, 0.2 }, threat = { 0.65, 0.054, 0.054 } }
 U.INK_UI = { you = { 0.92, 0.9, 0.86 }, scout = { 0.62, 0.76, 0.94 }, trader = { 0.66, 0.83, 0.62 }, radio = { 0.9, 0.9, 0.9 }, rumour = { 0.72, 0.71, 0.68 }, threat = { 0.94, 0.4, 0.38 } }
-U.STAMP = { camp = "House", took = "Star", fight = "X", threat = "Exclamation", fell = "Diamond", caravan = "ArrowEast", horde = "Skull", grave = "Cross", news = "Circle" }
-U.KINDS = { { "camp", "Camps" }, { "took", "Takeovers" }, { "fight", "Fights" }, { "threat", "Threats" }, { "chance", "Opportunities" } }
-U.KIND_OF = { camp = "camp", took = "took", fight = "fight", threat = "threat", fell = "chance", caravan = "chance", horde = "chance", grave = "chance", news = "took" }
+U.STAMP = { camp = "House", took = "Star", fight = "X", threat = "Exclamation", fell = "Diamond", caravan = "ArrowEast", horde = "Skull", grave = "Cross", news = "Circle",
+    chance = "Diamond", ways = "Circle" }
+-- Brain 6 (V2.6): "ways" = the belief layer (one short mark per group whose ways you heard), toggled like the others
+U.KINDS = { { "camp", "Camps" }, { "took", "Takeovers" }, { "fight", "Fights" }, { "threat", "Threats" }, { "chance", "Opportunities" }, { "ways", "Ways" } }
+U.KIND_OF = { camp = "camp", took = "took", fight = "fight", threat = "threat", fell = "chance", caravan = "chance", horde = "chance", grave = "chance", news = "took",
+    chance = "chance", ways = "ways" }
 U.off = U.off or {}
 
 ----------------------------------------------------------------------------------------------------------------
@@ -456,7 +459,7 @@ ALifeWorldWindow = ISCollapsableWindow:derive("ALifeWorldWindow")
 local W = ALifeWorldWindow
 local PAD = 12
 local C_TEXT, C_DIM, C_GOLD, C_RED, C_GREEN, C_BG = { 0.91, 0.9, 0.88 }, { 0.64, 0.63, 0.6 }, { 0.85, 0.64, 0.25 }, { 0.94, 0.4, 0.38 }, { 0.66, 0.83, 0.62 }, { 0.11, 0.117, 0.133 }
-U.TABS = { { "groups", "Groups" }, { "history", "History" }, { "about", "About you" }, { "pins", "Pins" } }
+U.TABS = { { "groups", "Groups" }, { "chances", "Chances" }, { "history", "History" }, { "about", "About you" }, { "pins", "Pins" } }
 function U.uiStore()
     local d = nil
     if type(ModData) == "table" and fn(ModData, "getOrCreate") then d = ModData.getOrCreate("ALifeChatPlus_WorldMapUI") end
@@ -517,7 +520,11 @@ function W:createChildren()
     self.btnTell = ISButton:new(PAD + bw + 8, 0, bw, 30, "Tell them...", self, function() if self.selG then send("wlTellList", { to = self.selG }) end end)
     self.btnFind = ISButton:new(PAD + (bw + 8) * 2, 0, bw, 30, "Find on map", self, function() self:findSel() end)
     self.btnUnpin = ISButton:new(PAD + bw + 8, 0, bw, 30, "Remove pin", self, function() self:unpin() end)
-    for _, b in ipairs({ self.btnScout, self.btnTell, self.btnFind, self.btnUnpin }) do b:initialise(); b:instantiate(); self:addChild(b) end
+    -- Brain 6: the wrongly blamed (search where the clue points, then bring proof), and Stop backing (V2.2, V2.10)
+    self.btnSearch = ISButton:new(PAD, 0, bw, 30, "Search here", self, function() local it = self.selItem; if type(it) == "table" and it.id then send("oppClear", { id = it.id, step = "search" }) end end)
+    self.btnProof = ISButton:new(PAD + bw + 8, 0, bw, 30, "Bring proof", self, function() local it = self.selItem; if type(it) == "table" and it.id then send("oppClear", { id = it.id, step = "clear" }) end end)
+    self.btnUnback = ISButton:new(PAD, 0, bw, 30, "Stop backing", self, function() send("kmUnback", {}) end)
+    for _, b in ipairs({ self.btnScout, self.btnTell, self.btnFind, self.btnUnpin, self.btnSearch, self.btnProof, self.btnUnback }) do b:initialise(); b:instantiate(); self:addChild(b) end
     self.btnScout.backgroundColor = { r = 0.85, g = 0.64, b = 0.25, a = 1 }
     self.btnScout.textColor = { r = 0.1, g = 0.08, b = 0.02, a = 1 }
     self:fill()
@@ -525,7 +532,7 @@ end
 function W:onPick(item)
     if type(item) ~= "table" then return end
     if self.tab == "groups" or self.tab == "about" then self.selG = item.g end
-    if self.tab == "history" and item.x then U.find(item.x, item.y) end
+    if (self.tab == "history" or self.tab == "chances") and item.x then U.find(item.x, item.y) end
     self.selItem = item
 end
 function W:setOrder(o)
@@ -577,6 +584,17 @@ function W:fill()
             self.list.items[#self.list.items].height = HS * (#lines + #extra) + 10
         end
         if #self.list.items == 0 then self.list:addItem("-", { kind = "empty", text = "Nothing heard yet." }); self.list.items[1].height = HS * 2 + 12 end
+    elseif self.tab == "chances" then
+        for _, o in ipairs(view("wlOpps", {})) do
+            local lines = wrap(FONT_S, tostring(o.t), w - 20)
+            if o.k == "blamed" then
+                local hint = o.found and "You found something. Take it to their leader." or "Go where the clue points and search."
+                for _, l in ipairs(wrap(FONT_S, hint, w - 20)) do lines[#lines + 1] = l end
+            end
+            self.list:addItem(o.t, { kind = "opp", id = o.id, k = o.k, x = o.x, y = o.y, found = o.found, lines = lines })
+            self.list.items[#self.list.items].height = HS * #lines + 12
+        end
+        if #self.list.items == 0 then self.list:addItem("-", { kind = "empty", text = "Nothing to chase right now. People thrown out of their groups, groups about to split and people wrongly blamed show up here when your camp hears of them." }); self.list.items[1].height = HS * 3 + 12 end
     elseif self.tab == "pins" then
         for _, p in ipairs(view("wlPins", {})) do
             self.list:addItem(p.t, { kind = "pin", id = p.id, x = p.x, y = p.y, text = p.t })
@@ -615,6 +633,12 @@ function U.drawItem(list, y, item, alt)
         for _, l in ipairs(d.extra or {}) do list:drawText(l, 64, ly, 0.75, 0.74, 0.7, 1, FONT_S); ly = ly + HS end
     elseif d.kind == "pin" then
         list:drawText(tostring(d.text), 10, y + 7, 0.62, 0.76, 0.94, 1, FONT_S)
+    elseif d.kind == "opp" then
+        local ly = y + 6
+        for i, l in ipairs(d.lines or {}) do
+            local col = i == 1 and ((d.k == "blamed") and C_GOLD or C_TEXT) or C_DIM
+            list:drawText(l, 10, ly, col[1], col[2], col[3], 1, FONT_S); ly = ly + HS
+        end
     elseif d.kind == "empty" then
         local ly = y + 6
         for _, l in ipairs(wrap(FONT_S, d.text, w - 20)) do list:drawText(l, 10, ly, C_DIM[1], C_DIM[2], C_DIM[3], 1, FONT_S); ly = ly + HS end
@@ -645,6 +669,11 @@ function W:render()
     self.btnTell:setVisible(showGroup and setting("wlSell", true) ~= false)
     self.btnFind:setVisible(self.tab ~= "about")
     self.btnUnpin:setVisible(self.tab == "pins")
+    local blamed = self.tab == "chances" and type(self.selItem) == "table" and self.selItem.k == "blamed"
+    self.btnSearch:setVisible(blamed)
+    self.btnProof:setVisible(blamed and self.selItem.found == true)
+    local km = (self.tab == "about") and view("wlKm", { on = false }) or nil
+    self.btnUnback:setVisible(km ~= nil and km.backed ~= nil)
     if showGroup then
         local c = nil
         for _, cc in ipairs(self.cards or {}) do if cc.g == self.selG then c = cc end end
@@ -653,6 +682,14 @@ function W:render()
             y = y + HM + 4
             if c.w then for _, l in ipairs(wrap(FONT_S, c.w, w)) do self:drawText(l, PAD, y, 0.79, 0.78, 0.75, 1, FONT_S); y = y + HS end end
             y = y + 4
+            -- Brain 6 (V2.1): what they believe and their law, as heard (with the source and how old it is)
+            for _, row in ipairs({ { "WHAT THEY BELIEVE", c.wy, c.wys }, { "THEIR LAW", c.lw, c.lws } }) do
+                if row[2] then
+                    self:drawText(row[1], PAD, y, C_DIM[1], C_DIM[2], C_DIM[3], 1, FONT_S); y = y + HS + 2
+                    for _, l in ipairs(wrap(FONT_S, row[2], w - 12)) do self:drawText(l, PAD + 12, y, C_TEXT[1], C_TEXT[2], C_TEXT[3], 1, FONT_S); y = y + HS end
+                    if row[3] then self:drawText(tostring(row[3]), PAD + 12, y, C_DIM[1], C_DIM[2], C_DIM[3], 1, FONT_S); y = y + HS + 3 end
+                end
+            end
             self:drawText("WHAT HAPPENED", PAD, y, C_DIM[1], C_DIM[2], C_DIM[3], 1, FONT_S); y = y + HS + 2
             for j = 1, 4 do
                 if c["l" .. j] then
@@ -678,8 +715,15 @@ function W:render()
             else for _, b in ipairs(self.orderBtns) do b:setVisible(false) end end
         end
     end
+    -- Brain 6 (V2.10): the Kingmaker row on the About you tab
+    if km ~= nil and km.on then
+        self:drawText("WHO YOU BACK", PAD, y, C_DIM[1], C_DIM[2], C_DIM[3], 1, FONT_S); y = y + HS + 2
+        self:drawText(km.backed and tostring(km.backed) or "Nobody", PAD + 12, y, C_TEXT[1], C_TEXT[2], C_TEXT[3], 1, FONT_S); y = y + HS
+        if km.top then for _, l in ipairs(wrap(FONT_S, "The strongest around here, as far as you know: " .. tostring(km.top), w - 12)) do self:drawText(l, PAD + 12, y, C_DIM[1], C_DIM[2], C_DIM[3], 1, FONT_S); y = y + HS end end
+    end
     local by = self.height - 30 - PAD - (self.scoutsH or 0)
-    for _, b in ipairs({ self.btnScout, self.btnTell, self.btnFind, self.btnUnpin }) do b:setY(by) end
+    for _, b in ipairs({ self.btnScout, self.btnTell, self.btnFind, self.btnUnpin, self.btnSearch, self.btnProof, self.btnUnback }) do b:setY(by) end
+    if self.tab == "chances" then self.btnFind:setX(PAD + (math.floor((self.width - PAD * 2 - 16) / 3) + 8) * 2) end
     if self.tab == "pins" then self.btnFind:setX(PAD) end
     -- scouts under way
     local sc = view("wlScouts", {})

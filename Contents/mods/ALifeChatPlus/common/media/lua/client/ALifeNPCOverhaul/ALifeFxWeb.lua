@@ -20,7 +20,8 @@ K.setting("campWebMaxLines", 4, "Camp web: most lines per person (the strongest)
 local ALWAYS = { partner = true, sibling = true, parent = true, child = true, nemesis = true }
 local FRIENDLY = { partner = true, sibling = true, parent = true, child = true, friend = true, buddy = true, ["best friend"] = true,
     crush = true, admirer = true, comrade = true, ally = true, respect = true }
-local HOSTILE = { rival = true, enemy = true, nemesis = true, distrust = true, ex = true }
+local HOSTILE = { rival = true, enemy = true, nemesis = true, distrust = true, ex = true, clash = true }
+FRIENDLY.belief = true -- Brain 6 (V2.11): residents who share a belief / clash over one
 W.FRIENDLY, W.HOSTILE = FRIENDLY, HOSTILE
 
 -- pure: members { { uid, name } }, tiesOf(uid) -> list -> edges { a, b, type, word, score } (one per pair, strongest)
@@ -148,12 +149,55 @@ local function colorOf(t)
 end
 local function you() local p = nil; pcall(function() p = ALifeSide.you() end); return p end
 
+-- Brain 6 (V2.11): a line between two residents who share a belief ("both believe ...") or hold opposite ones, where
+-- they have no tie line yet; at most two such lines each. Data: the Work tab's view "icBeliefs" (t = tenet ids).
+local OPP = { share = "own", own = "share", takein = "trouble", trouble = "takein", strong = "say", say = "strong", mercy = "blood", blood = "mercy",
+    faith = "us", us = "faith", roots = "move", move = "roots", anyone = "ours", ours = "anyone", free = "taken", taken = "free", coming = "nobody", nobody = "coming" }
+function W.ideaEdges(members, edges)
+    if type(ALifeRemote) ~= "table" or type(ALifeRemote.get) ~= "function" then return 0 end
+    local rows = ALifeRemote.get("icBeliefs", you())
+    if type(rows) ~= "table" then return 0 end
+    local ideas = {}
+    for _, r in ipairs(rows) do
+        if r.k == "p" and r.uid and r.t then
+            local set = {}
+            for t in string.gmatch(tostring(r.t), "[^,]+") do set[t] = true end
+            ideas[tostring(r.uid)] = set
+        end
+    end
+    local have, per = {}, {}
+    for _, e in ipairs(edges) do have[e.a .. "|" .. e.b] = true end
+    local n = 0
+    for i = 1, #members do
+        for j = i + 1, #members do
+            local a, b = tostring(members[i].uid), tostring(members[j].uid)
+            if a > b then a, b = b, a end
+            local A, B = ideas[a], ideas[b]
+            if A and B and not have[a .. "|" .. b] and (per[a] or 0) < 2 and (per[b] or 0) < 2 then
+                local kind, word = nil, nil
+                for t in pairs(A) do
+                    if B[t] then kind, word = "belief", "both believe the same" end
+                    if B[OPP[t] or ""] then kind, word = "clash", "they disagree" end
+                    if kind == "clash" then break end
+                end
+                if kind then
+                    edges[#edges + 1] = { a = a, b = b, type = kind, word = word, score = kind == "clash" and -15 or 15, rank = 15 }
+                    per[a] = (per[a] or 0) + 1; per[b] = (per[b] or 0) + 1
+                    n = n + 1
+                end
+            end
+        end
+    end
+    return n
+end
+
 function W.build(win)
     local p = you()
     local members = W.members(p)
     local m = M()
     local tiesOf = function(uid) if fn(m, "tiesOf") then return m.tiesOf(uid, p, nil, false) end return {} end
     local edges = W.edges(members, tiesOf, K.num("campWebMinTie", 10), K.num("campWebMaxLines", 4))
+    pcall(W.ideaEdges, members, edges)
     local top = 34
     local pos, idx = W.layout(members, edges, win.width, win.height - top - 30, 40)
     win.web = { members = members, edges = edges, pos = pos, idx = idx, top = top, at = K.nowMs() }

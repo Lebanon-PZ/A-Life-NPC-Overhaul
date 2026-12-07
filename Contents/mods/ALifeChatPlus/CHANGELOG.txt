@@ -2,6 +2,59 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 6 2026, MAJOR: Brain 6, Law + Ideas (docs/PLAN-BRAIN-6.md; Joe's picks: deaths on, your camp catches ideas,
+  trials up to capture, Kingmaker hooked in; test_pre1_brain6_ideas/law/spread/schism/camp/lawyou/km/menus.lua, old
+  fails / new passes, SP + MP round trip for lawAnswer; not played). New files (shared, world side): ALifeBrainIdeas,
+  ALifeBrainIdeasSpread, ALifeBrainIdeasWords, ALifeBrainSchism, ALifeBrainLaw, ALifeBrainLawYou, ALifeIdeasCamp,
+  ALifeKingmakerIdeas, ALifeWorldMapIdeas. Client: ALifeWorldMapUI (belief + law lines, Chances tab, Kingmaker row,
+  Ways map layer), ALifeWorkTab ("What we believe" page + Put it to a vote), ALifeFxTimeline (Law & ways filter),
+  ALifeFxWeb (shared / clashing beliefs). Nothing new on OnTick, no new scans: once a game day per group inside
+  Directive's day, plus events that already fire. 27 settings (brain settings group).
+  I1 tenets: 9 opposed pairs (share / own, take in / trouble, strong lead / everyone's say, mercy / blood, faith /
+  nothing but us, roots / keep moving, trade with anyone / keep to our own, no chains / the taken work (dark content),
+  help is coming / nobody's coming), up to 6 held per group, hidden strength. The creed is derived from them; old
+  saves seed tenets that reproduce their creed (and weights bend only by drift since: no change on day one).
+  Directive's creed drifts (attacks, hunger, good times) became pressure on tenets; its creed lines are muted.
+  One adopt / drop a week; a creed flip is world news + a letter in radio range.
+  I2 spread on contacts that already happen: trade visits, newcomers (carried ideas push hard), splits (splinter =
+  parent bent by the rival's leanings), merges (by headcount), radio (faith / help is coming), your witnessed deeds.
+  People carry up to 3 ideas when they leave a group (exile, split, a base falling).
+  I3 rifts: a third of a group leaning against a strong tenet; the leader tolerates (calm / kind), argues (split
+  reason "belief", the splinter takes the other side) or purges (paranoid / mean under the strong lead: a real case).
+  L1 crimes (off screen, one a day at most, lawCrimeChance x pressure): theft moves real stash entries to the thief's
+  hidden pile, hoarding under "share", breaking tenets, leaving the wall when an attack got in, killings (real
+  off-screen deaths, lawKillings). Not all found; paranoid / mean accusers can blame the wrong person
+  (lawFalseAccuse); the truth can come out later (the real one charged, the accuser pays).
+  L2 judgment by the group's rule and beliefs: forgive / pay back (fewer hands for lawPayDays) / shunned / exiled
+  (havenId + groupId cleared, walks off on the road) / chained (dark + taken) / death (lawDeath, killings and
+  betrayal). Unfair verdicts: unrest + split reason "unjust". Case log <= 8 per group.
+  L3 exiles are loners A-Life's world can take in: the recruiting group gets the pile, intel (BR.learn source
+  "exile"), the exile's ideas, a grudge against the old group (stronger if wrongly thrown out).
+  I4 your camp: residents carry ideas (seeded from their nature once, caught from traders at your gate, the radio,
+  the side you back); Democracy votes bend by belief; laws / traditions against an idea hurt mood (ideaCampMood);
+  ideaCampAsk residents wanting a law -> a card (Call the vote / Not now / Never on this). Never who leads.
+  L4 you under their law: caught taking (M.nbOnTake) a second time inside lawYouForgetDays (or a big take; mercy
+  needs three, blood / strong lead one) -> a card: pay back (real items from your pack), talk your way out (a check
+  from standing + beliefs), refuse (standing crash, grudge; hard groups with people at hand take you: ALifeCapture
+  "work"). Breaking their ways on their land, seen (murder at a merciful group, freeing captives ...) counts too.
+  ALifeCmd "lawAnswer". Your camp is never tried.
+  K Kingmaker: the offer says each side's beliefs; opposed rivals court you twice as soon; backing a side = your
+  deeds push them harder, their beliefs reach your residents, residents who disagree grumble (mood + a line), their
+  law goes easy on you and the other side's hard; a boss you backed into power makes region law from its beliefs
+  (mercy / no chains / no raiding / outsiders off their land) and pulls groups under it weekly; ruling here pulls
+  weaker groups toward your camp's ways; exiles seek you out (asylum card: take in = harbouring under their old law,
+  turn away = they go to the rivals); the side you back executing / purging / chaining with your people against it =
+  keep or drop card. ALifeCmd "kmUnback".
+  V2 menus: World map group card "What they believe" + "Their law" (as heard, with source and age; fed by scouts,
+  traders, radio, exiles you take in, law news); Chances tab (exiles on the road, a group about to split asks for
+  your backing, someone wrongly blamed: search where the clue points, bring proof to their leader, ALifeCmd
+  "oppClear"); Ways map layer; Kingmaker row + Stop backing on About you; Work tab "What we believe" (each resident in
+  words, laws they'd want, Put it to a vote); talk "what does your group believe / what do you do with thieves / what
+  happened to <name>" (AI off: stock lines; answers go on your map); hover tag "Thrown out of X" for exiles you know;
+  Chronicle timeline Law & ways filter; camp web lines for shared / clashing beliefs.
+  V1: the AI's picture of a member carries the group's beliefs, their own, and the latest case; belief grumbles;
+  residents talk about big law news. Perf: "[ALifeBrainLaw] day: N groups, X ms" once a game day (logDetail).
+
 - Dec 6 2026, MAJOR: the Steward, the camp runs itself (docs/PLAN-STEWARD.md H1-H11, Joe's 4 picks + storage ask;
   test_pre1_steward_h1/h2/h3/h4/h6/h7/h8/h9/h10/mp.lua, old fails / new passes; not played). New files (shared, world
   side): ALifeSteward, ALifeStewardLayout, ALifeStewardStorage, ALifeStewardFarm, ALifeStewardRuns, ALifeStewardFood,

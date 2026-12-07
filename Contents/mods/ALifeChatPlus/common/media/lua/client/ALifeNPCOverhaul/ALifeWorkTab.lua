@@ -22,6 +22,8 @@ local function playerOf() local p = nil; pcall(function() p = ALifeSide.you() en
 local function rows() if type(ALifeRemote) ~= "table" then return {} end; local v = ALifeRemote.get("wkRows", playerOf()); return type(v) == "table" and v or {} end
 local function knowRows() if type(ALifeRemote) ~= "table" then return {} end; local v = ALifeRemote.get("byKnow", playerOf()); return type(v) == "table" and v or {} end
 local function orderRows() if type(ALifeRemote) ~= "table" then return {} end; local v = ALifeRemote.get("byOrders", playerOf()); return type(v) == "table" and v or {} end
+-- Brain 6 (V2.5): what your people believe (view icBeliefs, ALifeBrainIdeasWords)
+local function beliefRows() if type(ALifeRemote) ~= "table" then return {} end; local v = ALifeRemote.get("icBeliefs", playerOf()); return type(v) == "table" and v or {} end
 local function font() return M.qolFont and M.qolFont("auto") or UIFont.Small end
 local function fontH(f) local h = 16; pcall(function() h = getTextManager():getFontHeight(f) end); return h end
 local function textW(t, f) local w = 8 * #tostring(t); pcall(function() w = getTextManager():MeasureStringX(f, tostring(t)) end); return w end
@@ -223,8 +225,8 @@ function WT.addTab()
     function P:layoutMore(top, by)
         local lines = 3
         local bodyH = (fontH(self.font or font()) + 2) * lines + 8
-        if self.know or self.orders then bodyH = math.max(40, by - top - 6) end
-        if self.grid then self.grid:setVisible(not (self.know or self.orders)) end
+        if self.know or self.orders or self.beliefs then bodyH = math.max(40, by - top - 6) end
+        if self.grid then self.grid:setVisible(not (self.know or self.orders or self.beliefs)) end
         self.body:setY(top); self.body:setHeight(bodyH)
         if self.grid then
             self.grid:setX(10); self.grid:setY(top + bodyH + 4)
@@ -311,7 +313,43 @@ function WT.addTab()
             end
         end
     end
+    function P:beliefText()
+        local list = beliefRows()
+        if #list == 0 then return K.DIM .. tr("IGUI_ALCP_Work_Wait", "Asking around...") end
+        if list[1].k == "off" then return K.DIM .. tr("IGUI_ALCP_Bel_Off", "Your people's beliefs are off (Settings: Ideas).") end
+        local out = { K.GOLD .. tr("IGUI_ALCP_Bel_Title", "What our people believe") .. " <LINE> " .. K.DIM .. tr("IGUI_ALCP_Bel_Hint", "They ask; you decide. A law against what someone believes wears on them. Nobody votes on who leads.") .. " <LINE> <LINE> " }
+        for _, r in ipairs(list) do
+            if r.k == "p" then
+                out[#out + 1] = K.GOLD .. tostring(r.name) .. K.TXT .. " " .. tostring(r.says or tr("IGUI_ALCP_Bel_None", "keeps their thoughts to themselves")) .. " <LINE> "
+                if r.would then out[#out + 1] = K.DIM .. "   " .. tr("IGUI_ALCP_Bel_Would", "would want: {1}", tostring(r.would)) .. " <LINE> " end
+            end
+        end
+        local any = false
+        for _, r in ipairs(list) do
+            if r.k == "law" then
+                if not any then out[#out + 1] = " <LINE> " .. K.GOLD .. tr("IGUI_ALCP_Bel_Laws", "Laws they'd want") .. " <LINE> "; any = true end
+                out[#out + 1] = K.TXT .. "   " .. tostring(r.words) .. K.DIM .. " (" .. tostring(r.who or "") .. ") <LINE> "
+            end
+        end
+        return table.concat(out)
+    end
+    function P:voteMenu()
+        local cm = ISContextMenu.get(0, getMouseX(), getMouseY())
+        local any = false
+        for _, r in ipairs(beliefRows()) do
+            if r.k == "law" then
+                any = true
+                cm:addOption(tostring(r.words), r, function(rr)
+                    local p = playerOf()
+                    if p and type(ALifeCmd) == "table" and fn(ALifeCmd, "send") then pcall(ALifeCmd.send, p, "demVote", { law = rr.law, value = rr.value }) end
+                    self.dirtyAt = 0
+                end)
+            end
+        end
+        if not any then cm:addOption(tr("IGUI_ALCP_Bel_NoLaw", "Nobody wants a law changed"), nil, nil) end
+    end
     function P:text()
+        if self.beliefs then return self:beliefText() end
         if self.orders then return self:ordersText() end
         if self.know then return self:knowText() end
         local list = rows()
@@ -335,21 +373,30 @@ function WT.addTab()
         for _, r in ipairs(rows()) do if r.k == "head" then dial = tonumber(r.dial) or 0 end end
         local nextD = (dial + 1) % 3
         local names = { [0] = tr("IGUI_ALCP_Work_DialOff", "Off"), [1] = tr("IGUI_ALCP_Work_DialAdvisor", "Advisor"), [2] = tr("IGUI_ALCP_Work_DialRun", "Run it") }
-        return {
+        local acts = {
             { label = tr("IGUI_ALCP_Work_Dial", "Camp brain: {1}", names[dial] or "?"), accent = dial == 0,
               tip = tr("IGUI_ALCP_Work_DialTip", "Click for {1}. Off: nothing happens unless you start it. Advisor: the camp sorts out who does what within your priorities, and your people bring you ideas (trade runs, scouts, raids) to say yes or no to. Run it: trade runs, scouts and peace talks go without asking, you're told after. Raids, wars and tribute always ask.", names[nextD] or "?"),
               fn = function(win) call("wkDial", nextD, playerOf()); win.dirtyAt = 0; win:buildButtons(); win:layout() end },
             { label = self.know and tr("IGUI_ALCP_Work_People", "Back to people") or tr("IGUI_ALCP_Work_Know", "What we know"),
               tip = tr("IGUI_ALCP_Work_KnowTip", "Everything your people saw or heard about the groups around you: how strong next to us, fed or hungry, hostile, how sure and how old the news is."),
-              fn = function(win) win.know = not win.know; win.orders = false; win.dirtyAt = 0; win:buildButtons(); win:layout(); pcall(function() win:refresh() end) end },
+              fn = function(win) win.know = not win.know; win.orders = false; win.beliefs = false; win.dirtyAt = 0; win:buildButtons(); win:layout(); pcall(function() win:refresh() end) end },
             { label = self.orders and tr("IGUI_ALCP_Work_People", "Back to people") or tr("IGUI_ALCP_Work_Orders", "Orders"),
               tip = tr("IGUI_ALCP_Work_OrdersTip", "Standing orders (what the camp may and may not do without you) and lieutenants (members who run a branch for you)."),
-              fn = function(win) win.orders = not win.orders; win.know = false; win.dirtyAt = 0; win:buildButtons(); win:layout(); pcall(function() win:refresh() end) end },
+              fn = function(win) win.orders = not win.orders; win.know = false; win.beliefs = false; win.dirtyAt = 0; win:buildButtons(); win:layout(); pcall(function() win:refresh() end) end },
+            { label = self.beliefs and tr("IGUI_ALCP_Work_People", "Back to people") or tr("IGUI_ALCP_Bel_Btn", "What we believe"),
+              tip = tr("IGUI_ALCP_Bel_Tip", "What each of your people believes, in their words, and which of your laws they'd change. You can put a law to a vote from here."),
+              fn = function(win) win.beliefs = not win.beliefs; win.know = false; win.orders = false; win.dirtyAt = 0; win:buildButtons(); win:layout(); pcall(function() win:refresh() end) end },
+            self.beliefs and { label = tr("IGUI_ALCP_Bel_Vote", "Put it to a vote"), tip = tr("IGUI_ALCP_Bel_VoteTip", "Pick a law your people want and let the camp vote on it."),
+              fn = function(win) win:voteMenu() end } or false,
             self.orders and { label = tr("IGUI_ALCP_Orders_Change", "Change an order"), tip = tr("IGUI_ALCP_Orders_ChangeTip", "Click an order to flip it (or step to the next choice)."),
-              fn = function(win) win:orderMenu() end } or nil,
+              fn = function(win) win:orderMenu() end } or false,
             self.orders and { label = tr("IGUI_ALCP_Lt_Pick", "Pick lieutenants"), tip = tr("IGUI_ALCP_Lt_PickTip", "Put someone in charge of Trade, War, Scouting, Diplomacy or Home. Their nature runs it; they make the small calls and bring you the big ones."),
-              fn = function(win) win:ltMenu() end } or nil,
+              fn = function(win) win:ltMenu() end } or false,
         }
+        -- no holes (the page walks the list with ipairs): conditional buttons are false when off
+        local out = {}
+        for k = 1, 12 do if acts[k] then out[#out + 1] = acts[k] end end
+        return out
     end
     function P:refresh()
         local r = ALifeTalkHubPage.refresh(self)

@@ -22,6 +22,10 @@ TL.KCOL = { death = { 0.84, 0.36, 0.30 }, funeral = { 0.84, 0.36, 0.30 }, nofune
     lead = { 0.84, 0.70, 0.38 }, leader = { 0.84, 0.70, 0.38 }, legacy = { 0.84, 0.70, 0.38 }, tradition = { 0.84, 0.70, 0.38 },
     war = { 0.84, 0.36, 0.30 }, backed = { 0.84, 0.70, 0.38 } }
 TL.GREY = { 0.62, 0.64, 0.68 }
+-- Brain 6 (V2.8): world hearsay about law and ways (the chronicle line's kind: gk), and the "Law & ways" filter
+TL.GKCOL = { law = { 0.84, 0.47, 0.38 }, purge = { 0.84, 0.36, 0.30 }, ways = { 0.84, 0.70, 0.38 } }
+TL.LAWK = { exile = true, vote = true }
+function TL.isLaw(e) return type(e) == "table" and (TL.GKCOL[e.gk] ~= nil or TL.LAWK[e.k] == true) end
 
 -- pure: chapter bands from the entries (a new one when the season or the leader changes): { h1, h2, title }
 function TL.bands(list, nowH)
@@ -114,6 +118,8 @@ function TL.ensureClass()
         self:drawText("The camp's story", 14, 8, 0.84, 0.70, 0.38, 1, UIFont.Medium)
         self:drawTextRight("X", self.width - 12, 8, 0.49, 0.5, 0.52, 1, UIFont.Medium)
         self:drawTextRight("-   +", self.width - 44, 8, 0.7, 0.7, 0.7, 1, UIFont.Medium)
+        if self.lawOnly then self:drawTextRight("Law & ways: on", self.width - 96, 10, 0.84, 0.70, 0.38, 1, UIFont.Small)
+        else self:drawTextRight("Law & ways", self.width - 96, 10, 0.6, 0.6, 0.62, 1, UIFont.Small) end
         if #d.list == 0 then
             self:drawTextCentre("Nothing written yet.", self.width / 2, self.height / 2, 0.49, 0.5, 0.52, 1, UIFont.Small)
             return
@@ -163,10 +169,10 @@ function TL.ensureClass()
         local tip = nil
         for _, e in ipairs(d.list) do
             local x = self:xOf(tonumber(e.h) or 0)
-            if x > -10 and x < self.width + 10 then
+            if x > -10 and x < self.width + 10 and (not self.lawOnly or TL.isLaw(e)) then
                 local y = campY
                 if e.grp and rowY[e.grp] then y = rowY[e.grp] end
-                local c = TL.KCOL[e.k] or TL.GREY
+                local c = TL.KCOL[e.k] or TL.GKCOL[e.gk] or TL.GREY
                 local r = e.big and 5 or 3
                 self:drawRect(x - r, y - r + 1, r * 2, r * 2, 1, c[1], c[2], c[3])
                 if over and math.abs(mx - x) <= r + 3 and math.abs(my - y) <= r + 4 then tip = { e = e, x = x, y = y } end
@@ -196,6 +202,7 @@ function TL.ensureClass()
             local plusX, minusX = self.width - 48, self.width - 74
             if math.abs(x - plusX) < 10 then self.dayPx = math.min(400, self.dayPx * 1.5); return true end
             if math.abs(x - minusX) < 10 then self.dayPx = math.max(4, self.dayPx / 1.5); return true end
+            if x >= self.width - 200 and x <= self.width - 92 then self.lawOnly = not self.lawOnly; return true end
         end
         return true
     end

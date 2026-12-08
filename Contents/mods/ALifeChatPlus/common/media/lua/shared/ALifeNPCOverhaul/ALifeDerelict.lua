@@ -422,7 +422,12 @@ function D.onFill(roomName, containerType, container)
     -- as the 3rd arg for procedural/bag rolls. Only a real ItemContainer is a box in the world; the room fill fires
     -- again with the real container, so nothing is missed.
     if instanceof(container, "ItemContainer") == false then return end
+    -- only boxes the building itself holds. ItemPickerJava.fillContainerInternal also fires "Zombie" for a corpse's
+    -- own inventory (parent IsoDeadBody, square = where it fell) and "Zombie Bag" for its bags: that loot was on the
+    -- zombie, not left in the building, so a body killed indoors keeps it.
+    if roomName == "Zombie" or roomName == "Zombie Bag" then return end
     local parent = container:getParent()
+    if parent == nil or instanceof(parent, "IsoDeadBody") or instanceof(parent, "IsoMovingObject") then return end
     local sq = parent and parent.getSquare and parent:getSquare() or nil
     local b = sq and sq:getBuilding() or nil
     if b == nil or D.isDerelict(b:getDef()) == nil then return end

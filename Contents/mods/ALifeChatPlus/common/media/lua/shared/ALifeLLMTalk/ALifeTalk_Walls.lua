@@ -88,7 +88,7 @@ function W.readSquare(x, y)
         local objs = sq:getObjects()
         for i = 0, objs:size() - 1 do
             local o = objs:get(i)
-            pcall(function() scan(o:getSprite():getProperties()) end)
+            pcall(function() local sp = o:getSprite(); if sp then scan(sp:getProperties()) end end)
         end
     end)
     local code = 0

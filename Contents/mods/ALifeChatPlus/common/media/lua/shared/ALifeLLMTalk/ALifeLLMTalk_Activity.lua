@@ -292,7 +292,7 @@ function M.findBedNear(l)
             pcall(function() n = objs:size() end)
             for i = 0, n - 1 do
                 local name = ""
-                pcall(function() name = tostring(objs:get(i):getSprite():getName() or "") end)
+                pcall(function() local sp = objs:get(i):getSprite(); name = tostring(sp and sp:getName() or "") end)
                 if string.find(name, "bedding", 1, true) or string.find(string.lower(name), "_bed", 1, true) then
                     best, bd = { x = sq:getX(), y = sq:getY(), z = sq:getZ() }, d2
                     break

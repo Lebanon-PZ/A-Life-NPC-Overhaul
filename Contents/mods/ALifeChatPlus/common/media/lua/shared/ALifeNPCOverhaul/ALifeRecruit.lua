@@ -8,7 +8,9 @@
 -- Two asks:
 --   "Come with me / join us / come live with us"           -> they join your base now (Jeem's real recruit)
 --   "Go to <place>, find me there, I've got a base"        -> they agree to head for your base on their own: a lower bar
---                                                            (they keep their freedom to look first); they set off now
+--                                                            (they keep their freedom to look first); they set off now,
+--                                                            walk there for real, look around, THEN decide (join bar,
+--                                                            helped by food in your stores, free beds, your people)
 -- Yes goes through Jeem's own recruit (beds, capacity, their crew comes too, their old faction notices), only past its
 -- "allied" check. No gets a reason that fits why: "I don't know you", "my people", "not like this".
 require "ALifeNPCOverhaul/AA_Side"
@@ -17,7 +19,7 @@ local Events = ALifeSide.hooks("world", "ALifeRecruit") -- pre-1.0 MP: one side 
 local TAG = "[ALifeRecruit]"
 ALifeRecruit = ALifeRecruit or {}
 local RC = ALifeRecruit
-RC.JOIN_BAR, RC.MEET_BAR = 50, 15   -- "come check my place out" is an easy yes for anyone not against you
+-- "come check my place out" is an easy yes (recruitMeetBar); moving in is not (recruitJoinBar)
 RC.approved = {}                -- uid -> true while Jeem's recruit runs for someone we said yes to
 
 RC.INTENTS = {
@@ -59,6 +61,35 @@ function RC.pitch(text, needs, hurt)
     if has(t, "gun") or has(t, "ammo") or has(t, "weapon") then s = s + 4 end
     if has(t, "people") or has(t, "others") or has(t, "family") or has(t, "group") then s = s + 3 end
     return math.min(25, s), why
+end
+
+-- visit first: player settings (fileKeys so they survive a restart)
+RC.DEFAULTS = { visitFirst = true, recruitJoinBar = 50, recruitMeetBar = 15, visitFoodBonus = 12, visitBedBonus = 6,
+    visitPeopleBonus = 4, visitLookHours = 1, visitArriveTiles = 15, visitGiveUpDays = 7 }
+do
+    local M = ALifeLLMTalk
+    if type(M) == "table" and type(M.settings) == "table" then
+        M.fileKeys = M.fileKeys or {}
+        for k, v in pairs(RC.DEFAULTS) do
+            if M.settings[k] == nil then M.settings[k] = v end
+            local have = false
+            for _, f in ipairs(M.fileKeys) do if f == k then have = true end end
+            if not have then M.fileKeys[#M.fileKeys + 1] = k end
+        end
+    end
+end
+function RC.set(k)
+    local M = ALifeLLMTalk
+    local v = nil
+    if type(M) == "table" and type(M.settings) == "table" then v = M.settings[k] end
+    if v == nil then return RC.DEFAULTS[k] end
+    return v
+end
+local function num(k) return tonumber(RC.set(k)) or RC.DEFAULTS[k] end
+local function visitFirst()
+    local M = ALifeLLMTalk
+    if type(M) == "table" and type(M.settings) == "table" and M.settings.visitFirst == false then return false end
+    return type(M) == "table" and type(M.lvSend) == "function"
 end
 
 -- Will they? Returns score, bar-independent reason ("trust" / "need" / "fear"), refusal key or nil.
@@ -127,7 +158,7 @@ function RC.weigh(record, shell, player, text, kind)
     if parts.fear > parts.trust and parts.fear >= parts.need then why = "fear"
     elseif parts.need > parts.trust or pwhy == "need" then why = "need" end
     local no = nil
-    if score < (kind == "meet" and RC.MEET_BAR or RC.JOIN_BAR) then
+    if score < num(kind == "meet" and "recruitMeetBar" or "recruitJoinBar") then
         no = (pride >= 12 and parts.trust < 20) and "no_proud" or "no_stranger"
     end
     return score, why, no
@@ -157,18 +188,49 @@ function RC.ask(kind, record, shell, player, text)
     if type(record.memory) == "table" and type(record.memory.jimmyResident) == "table" then return nil end  -- already yours
     local base = RC.baseFor(player, record, shell)
     if base == nil then return pick(RC.LINES.no_base), "refused" end
+    -- people can't walk off (setting peopleLeave off): no visit possible, so it's asked like "join us"
+    local LM = ALifeLLMTalk
+    if kind == "meet" and type(LM) == "table" and type(LM.settings) == "table" and LM.settings.peopleLeave == false
+            and LM.settings.visitFirst ~= false then kind = "join" end
     local score, why, no = RC.weigh(record, shell, player, text, kind)
     ALifeHealth.note(TAG, string.format("%s: score %d (%s)%s", kind, score, tostring(why), no and (" -> " .. no) or " -> yes"))
     if no ~= nil then return pick(RC.LINES[no]), "refused" end
+    local Vi = ALifeVisit
+    if kind == "meet" and Vi ~= nil and visitFirst() then
+        local soon = Vi.tooSoon(record.uid)
+        if soon ~= nil then return "Not yet. " .. tostring(soon), "refused" end
+        if Vi.full() then return pick(RC.LINES.no_busy), "refused" end
+    end
+    if kind == "meet" and visitFirst() then
+        if not RC.sendVisit(record, shell, player, base) then return pick(RC.LINES.no_busy), "refused" end
+    else
+        local joined, no2 = RC.join(player, record, base)
+        if not joined then return pick(RC.LINES[no2]), "refused" end
+        RC.colour(player, record, why)
+    end
+    local pool = RC.LINES[(kind == "meet" and "meet_" or "yes_") .. why] or RC.LINES.yes_trust
+    local line = pick(pool)
+    if string.find(line, "%s", 1, true) then line = string.format(line, tostring(base.name or "your place")) end
+    if kind == "meet" and ALifeMemory ~= nil then pcall(ALifeMemory.add, record, "the stranger invited you to their base, " .. tostring(base.name)) end
+    return line, "answered"
+end
+
+-- Jeem's real recruit; false + the line key when it says no
+function RC.join(player, record, base)
+    local Rs = J() and J().Residents
     RC.approved[record.uid] = true
     local ok, n, err = pcall(Rs.recruit, player, record.uid, base.id, false)
     RC.approved[record.uid] = nil
     if not ok or n == nil then
         local e = tostring(ok and err or n)
         ALifeHealth.note(TAG, "Jeem refused: " .. e)
-        if e == "full" or e == "full_cap" or e == "no_beds" then return pick(RC.LINES.no_full), "refused" end
-        return pick(RC.LINES.no_busy), "refused"
+        if e == "full" or e == "full_cap" or e == "no_beds" then return false, "no_full" end
+        return false, "no_busy"
     end
+    return true
+end
+
+function RC.colour(player, record, why)
     -- what made them come colours the bond: fear stays fear, need stays need (Bonds' loyalty/desertion take it from here)
     pcall(function()
         local B = ALifeBonds
@@ -176,12 +238,145 @@ function RC.ask(kind, record, shell, player, text)
         elseif why == "need" then B.change(B.keyOf(player), record.uid, 0, 0, 6, { player = player, record = record })
         else B.change(B.keyOf(player), record.uid, 4, 0, 0, { player = player, record = record }) end
     end)
-    local pool = RC.LINES[(kind == "meet" and "meet_" or "yes_") .. why] or RC.LINES.yes_trust
-    local line = pick(pool)
-    if string.find(line, "%s", 1, true) then line = string.format(line, tostring(base.name or "your place")) end
-    if kind == "meet" and ALifeMemory ~= nil then pcall(ALifeMemory.add, record, "the stranger invited you to their base, " .. tostring(base.name)) end
-    return line, "answered"
 end
+
+-- ------------------------------------------------------------------ the visit
+function RC.visits()
+    local M = ALifeLLMTalk
+    if type(M) == "table" and type(M.bucket) == "function" then local ok, v = pcall(M.bucket, "visits"); if ok and type(v) == "table" then return v end end
+    RC._visits = RC._visits or {}
+    return RC._visits
+end
+local function hoursNow() local ok, h = pcall(function() return getGameTime():getWorldAgeHours() end); return ok and h or 0 end
+local function baseSpot(base)
+    local B = J() and J().BaseAreas
+    local a = nil
+    if B ~= nil and type(B.areasOf) == "function" then pcall(function() a = B.areasOf(base.id)[1] end) end
+    a = a or base
+    if tonumber(a.x1) and tonumber(a.x2) then return math.floor((a.x1 + a.x2) / 2), math.floor((a.y1 + a.y2) / 2) end
+    return tonumber(a.x), tonumber(a.y)
+end
+
+-- they and their crew set off on foot (ALifeTalk_Leaving: seen walking off, real travel time on the road)
+function RC.sendVisit(record, shell, player, base)
+    local M = ALifeLLMTalk
+    local x, y = baseSpot(base)
+    local hx, hy = nil, nil
+    pcall(function() hx, hy = shell:getX(), shell:getY() end)
+    local Vi = ALifeVisit
+    if Vi ~= nil and Vi.on() then x, y = Vi.arrivalSpot(base, hx, hy) end -- PLAN-VISIT G3: the edge on their side
+    if x == nil or y == nil then return false end
+    local function send(uid) local ok, sent = pcall(M.lvSend, uid, { tx = x, ty = y, final = { x = x, y = y, z = 0 }, tag = "visit" }); return ok and sent == true end
+    if not send(record.uid) then return false end
+    local others = {}
+    pcall(function()
+        for _, c in ipairs(ProjectALife.TalkOrders.crew(record, shell)) do
+            local uid = c.record and c.record.uid
+            if uid ~= nil and uid ~= record.uid and send(uid) then others[#others + 1] = uid end
+        end
+    end)
+    local key = ALifeBonds and ALifeBonds.keyOf(player) or nil
+    RC.visits()[tostring(record.uid)] = { uid = record.uid, baseId = base.id, key = key, x = x, y = y, startH = hoursNow(), others = others,
+        homeX = hx, homeY = hy, phase = "walking" }
+    ALifeHealth.note(TAG, tostring(record.uid) .. " is coming to look at " .. tostring(base.name))
+    return true
+end
+
+local function playerFor(key)
+    local M = ALifeLLMTalk
+    local list = nil
+    if type(M) == "table" and type(M.players) == "function" then pcall(function() list = M.players() end) end
+    for _, p in ipairs(list or { ALifeSide.you() }) do
+        if key == nil or ALifeBonds == nil or ALifeBonds.keyOf(p) == key then return p end
+    end
+    return nil
+end
+-- what they can see when they get there: food really in your stores, a free bed, people living there
+function RC.seen(base)
+    local R = J() and J().Residents
+    local bonus = 0
+    if R == nil then return 0 end
+    pcall(function() if (tonumber(R.stores.foodCount(base).items) or 0) > 0 then bonus = bonus + num("visitFoodBonus") end end)
+    pcall(function() local free = R.inviteRoom(base, 1); if (tonumber(free) or 0) > 0 then bonus = bonus + num("visitBedBonus") end end)
+    pcall(function() if R.headcount(base.id) > 0 then bonus = bonus + num("visitPeopleBonus") end end)
+    return bonus
+end
+local function tell(player, text)
+    local prev = ALifeSide.cur
+    ALifeSide.cur = player
+    if ALifeCampKit ~= nil then pcall(ALifeCampKit.letter, text, 200, 200, 170) end
+    ALifeSide.cur = prev
+end
+local function nameOf(record)
+    local n = nil
+    pcall(function() n = ProjectALife.Names.of(record) end)
+    return type(n) == "string" and n or "Someone you invited"
+end
+
+function RC.visitStep(v, h)
+    if RC.visitHook ~= nil then -- ALifeVisit (hosting, docs/PLAN-VISIT.md); off = the plain look below
+        local out = RC.visitHook(v, h)
+        if out ~= nil then return out end
+    end
+    local list = RC.visits()
+    local key = tostring(v.uid)
+    local record = ProjectALife.ActorRegistry.read(key)
+    if record == nil or record.lifecycle == "dead" then list[key] = nil; return "dead" end
+    if h - v.startH > num("visitGiveUpDays") * 24 then list[key] = nil; return "gave_up" end
+    local M = ALifeLLMTalk
+    local shell = nil
+    pcall(function() shell = ProjectALife.Talk.shellFor(key) end)
+    if v.arrivedH == nil then
+        local x, y = nil, nil
+        if shell ~= nil then pcall(function() x, y = shell:getX(), shell:getY() end) end
+        if x == nil and type(record.worldPosition) == "table" then x, y = record.worldPosition.x, record.worldPosition.y end
+        local near = x ~= nil and (x - v.x) ^ 2 + (y - v.y) ^ 2 <= num("visitArriveTiles") ^ 2
+        local walking = false
+        pcall(function() walking = M.lvIsAway(key) == true end)
+        if not near then
+            if not walking then list[key] = nil; return "lost" end
+            return "walking"
+        end
+        v.arrivedH = h
+        pcall(M.lvCancel, key)
+    end
+    if h - v.arrivedH < num("visitLookHours") then return "looking" end
+    local player = playerFor(v.key)
+    local B = J() and J().BaseAreas
+    if player == nil or B == nil then return "waiting" end
+    local base = B.base(v.baseId)
+    list[key] = nil
+    if base == nil then return "no_base" end
+    local score, why, no = RC.weigh(record, shell, player, "", "join")
+    local hard = no == "no_hostile" or no == "no_harm"
+    local total = score + RC.seen(base)
+    ALifeHealth.note(TAG, string.format("visit %s: score %d, with what they saw %d", key, score, total))
+    if not hard and total >= num("recruitJoinBar") then
+        local joined = RC.join(player, record, base)
+        if joined then
+            for _, uid in ipairs(v.others or {}) do pcall(M.lvCancel, uid) end
+            RC.colour(player, record, why or "trust")
+            tell(player, nameOf(record) .. " looked around " .. tostring(base.name) .. " and is staying.")
+            return "joined"
+        end
+        tell(player, nameOf(record) .. " came by " .. tostring(base.name) .. ", but there was no room.")
+        return "no_room"
+    end
+    tell(player, nameOf(record) .. " came by " .. tostring(base.name) .. " and decided not to stay.")
+    return "left"
+end
+
+function RC.visitTick()
+    local due = {}
+    for _, v in pairs(RC.visits()) do due[#due + 1] = v end
+    if #due == 0 then return end
+    local h = hoursNow()
+    for _, v in ipairs(due) do
+        local ok, err = pcall(RC.visitStep, v, h)
+        if not ok then print(TAG .. " visit failed: " .. tostring(err)); RC.visits()[tostring(v.uid)] = nil end
+    end
+end
+if Events ~= nil and Events.EveryOneMinute ~= nil then Events.EveryOneMinute.Add(RC.visitTick) end
 
 -- ADMIN SECRET (not in the settings list; docs only): typed to an NPC, "Do you have a towel on you? It's a bit chilly."
 -- skips the "will you come?" check and they join your base now with their whole group (Jeem's real recruit, so beds /

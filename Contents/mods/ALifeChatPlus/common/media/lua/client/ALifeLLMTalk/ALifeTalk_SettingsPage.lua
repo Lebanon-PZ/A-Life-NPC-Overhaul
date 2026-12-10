@@ -45,7 +45,7 @@ do
         "partySecondCar", "alifeCompanionLink", "recruiting" })
     put("Your camp and base", { "settlers", "baseParty", "alifeBase", "residentHold", "baseRepair", "jeemAware", "jeemBase", "eventLog",
         "seasons", "foodScanRadius", "foodScanFloors", "foodScanMax", "foodGuessPerHead" })
-    put("Groups, trade and the world", { "npcBases", "npcBasesMax", "npcBaseRate", "npcBaseDanger", "honestScavenge", "npcForage",
+    put("Groups, trade and the world", { "npcBases", "npcBasesMax", "npcBaseRate", "npcBaseDanger", "honestScavenge", "scavengeArmsFirst", "keepPlayerBarricades", "npcForage",
         "peopleLeave", "ownCaravans", "chokepoints", "warMap", "itemWorth", "npcVehicles", "tradingPost", "marketDays", "caravans",
         "outposts", "nomads", "darkContent", "seededBases", "seededBasesCount", "seededSpawn", "politics", "factionMemory", "territory",
         "attackNpc", "attackPlayer", "quests", "fuelRoads", "paperCars", "skyPower", "namedPlaces", "guardOnlySky", "alifeCarsOff", "realCars", "realCarsReach", "realCarsChance", "realCarsTrips",

@@ -88,6 +88,8 @@ setting("npcBases", true)       -- master switch
 setting("npcBasesMax", 6)       -- most NPC bases at once (A-Life's own activitiesMaxBases cap still applies)
 setting("npcBaseRate", 100)     -- founding rate, percent (0 = nobody founds new ones; existing bases still live)
 setting("npcBaseDanger", true)  -- attacks / overruns (with final deaths) happen to bases while you're away
+setting("keepPlayerBarricades", true) -- pre-1.0: residents leave barricades NPCs didn't build (ALifeKeepBarricades)
+setting("scavengeArmsFirst", true) -- pre-1.0: squads short on guns/armor/ammo go for gun stores, police, army first
 setting("honestScavenge", true) -- 0.6.0: NPC scavenging takes from real buildings, which then stay bare (ALifeDerelict)
 setting("derelictDebug", false) -- 0.6.0: console detail on which buildings were stripped (off: counts only)
 setting("npcForage", true)

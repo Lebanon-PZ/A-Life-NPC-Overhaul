@@ -140,6 +140,8 @@ local newRows = {
     { "npcBasesMax", "NPC bases: most at once", { 2, 4, 6, 8, 10 } },
     { "npcBaseRate", "NPC bases: founding rate (%)", { 0, 25, 50, 100, 150, 200 } },
     { "npcBaseDanger", "NPC bases: attacks / overruns while you're away (final deaths)" },
+    { "keepPlayerBarricades", "Your barricades stay: people living with you never take apart barricades they didn't build" },
+    { "scavengeArmsFirst", "Scavenging: groups short on guns, armor or ammo look for gun stores, police and army places first" },
     { "honestScavenge", "World bleeds dry: NPC scavenging takes from real buildings, which then stay bare (off = A-Life's own scavenging)" }, -- 0.6.0
     { "npcForage", "NPC bases forage and hunt a little food at home (off = only what they loot or trade)" }, -- 0.6.0
     { "derelictDebug", "Console: name the buildings NPCs strip (spoilers; off = counts only)" }, -- 0.6.0

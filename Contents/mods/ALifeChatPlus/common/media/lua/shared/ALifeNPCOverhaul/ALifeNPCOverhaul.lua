@@ -471,7 +471,8 @@ CP.QUESTION_LEAD = { why = true, what = true, how = true, when = true, where = t
     did = true, can = true, could = true, are = true, is = true, will = true, would = true, have = true, wat = true, y = true }
 CP.NEEDS_WORD = { GIVE_BACK = { "give", "return", "mine", "stole", "my stuff", "my things" } }
 CP.FUZZY_NO_ACTION = { FOLLOW_ME = true, COME_WITH_ME = true, WAIT_HERE = true, WALK_WITH_ME = true, JOIN_REQUEST = true,
-    WALK_STOP = true, GO_AWAY = true, OFFER_ITEM = true, GIVE_BACK = true }
+    WALK_STOP = true, GO_AWAY = true, OFFER_ITEM = true, GIVE_BACK = true,
+    INVITE_BASE = true, TRAVEL_TO = true }
 CP.INTERJECTION = { FOLLOW_ME = { "come on" }, WAIT_HERE = { "hold on", "hang on" } }
 CP.SIGH_WORDS = { "really", "seriously", "think", "no way", "kidding", "for real", "srsly", "rly" }
 function CP.heardFilter(text, id, score)

@@ -136,7 +136,7 @@ function M.weirdAt(x, y, z)
                     pcall(function() n = objs:size() end)
                     for i = 0, math.min(n, 8) - 1 do
                         local name = ""
-                        pcall(function() name = objs:get(i):getSprite():getName() end)
+                        pcall(function() local sp = objs:get(i):getSprite(); name = sp and sp:getName() end)
                         if mods.backrooms and wordIn(name, M.weirdWords.backrooms) then out.backrooms = { x = sq:getX(), y = sq:getY() } end
                         if mods.sewers and wordIn(name, M.weirdWords.sewers) then out.sewers = { x = sq:getX(), y = sq:getY() } end
                     end

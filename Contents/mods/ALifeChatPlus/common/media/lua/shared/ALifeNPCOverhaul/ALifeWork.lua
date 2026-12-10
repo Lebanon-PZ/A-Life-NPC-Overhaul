@@ -525,6 +525,7 @@ function W.view(player)
         local okR, why, dist = W.inRange(uid, player)
         out[#out + 1] = { k = "p", uid = uid, name = K.first(uid) or uid, cur = W.current(uid), prio = table.concat(digits),
             lock = d.lock[uid], near = okR == true, shifts = table.concat(sh), why = (not okR) and W.whyText(why) or nil,
+            noguard = (fn(ALifeVisit, "termOf") and ALifeVisit.termOf(uid, "noguard")) and true or nil, -- a deal (docs/PLAN-VISIT.md V6)
             dist = dist and math.floor(dist) or nil }
     end
     return out

@@ -351,7 +351,7 @@ end
 -- wooden furniture / fences worth stripping for planks + nails (by sprite name; containers are never taken)
 local function woodKind(o)
     local name = nil
-    pcall(function() name = o:getSprite():getName() end)
+    pcall(function() local sp = o:getSprite(); name = sp and sp:getName() end)
     if type(name) ~= "string" then return nil end
     for _, row in ipairs(M.bdCfg.woodSprites) do
         if string.sub(name, 1, #row[1]) == row[1] then
@@ -416,7 +416,7 @@ function M.bdScanStep(b, h)
                                     local row = dd <= r2 and woodKind(o) or nil
                                     if row and not inAnyBase(x, y, 2) then
                                         local nm = nil
-                                        pcall(function() nm = o:getSprite():getName() end)
+                                        pcall(function() local sp = o:getSprite(); nm = sp and sp:getName() end)
                                         s.wood[#s.wood + 1] = { x = x, y = y, sprite = nm, planks = row[2], nails = row[3],
                                             key = x .. ":" .. y .. ":" .. tostring(nm), dist = math.sqrt(dd) }
                                     end
@@ -699,7 +699,7 @@ function M.bdFinish(j, b, shell, c)
             for k = 0, objs:size() - 1 do
                 local x = objs:get(k)
                 local nm = nil
-                pcall(function() nm = x:getSprite():getName() end)
+                pcall(function() local sp = x:getSprite(); nm = sp and sp:getName() end)
                 if nm == j.target.sprite then o = x; break end
             end
         end)
@@ -997,7 +997,7 @@ function M.bdSettle(b, px, py)
             for i = 0, objs:size() - 1 do
                 local o = objs:get(i)
                 local nm = nil
-                pcall(function() nm = o:getSprite():getName() end)
+                pcall(function() local sp = o:getSprite(); nm = sp and sp:getName() end)
                 if nm == w.sprite then sq:transmitRemoveItemFromSquare(o); done = true; break end
             end
         end)

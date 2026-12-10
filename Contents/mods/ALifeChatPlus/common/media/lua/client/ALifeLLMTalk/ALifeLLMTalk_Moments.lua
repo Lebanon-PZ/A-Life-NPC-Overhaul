@@ -60,7 +60,9 @@ local function showNext()
     M.momOpen = card
     -- 0.7.0.2: every popup also leaves a red letter, so it's still there after you've answered it
     if card.title and card.title ~= "" and not card.noLetter then pcall(M.momToast, tostring(card.title), 0.95, 0.42, 0.34) end
-    if M.momMode() == 1 then M.momPause() end
+    -- a visitor's arrival never pauses in multiplayer (docs/PLAN-VISIT.md G5: you can't pause a server)
+    local noPause = type(ALifeSide) == "table" and ALifeSide.mpClient() and string.sub(tostring(card.id), 1, 6) == "visit:"
+    if M.momMode() == 1 and not noPause then M.momPause() end
     local ok, err = pcall(M.momUI.card, card, M.momPick)
     if not ok then
         log("card UI failed, using the default choice: " .. tostring(err))

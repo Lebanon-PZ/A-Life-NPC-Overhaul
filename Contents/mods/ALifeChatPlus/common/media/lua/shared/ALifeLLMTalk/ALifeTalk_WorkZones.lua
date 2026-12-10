@@ -254,7 +254,7 @@ local function flammableOn(sq)
             if instanceof(o, "IsoThumpable") then why = "something built"; return end
             if o:getContainer() ~= nil then why = "a container"; return end
             local nm = nil
-            pcall(function() nm = o:getSprite():getName() end)
+            pcall(function() local sp = o:getSprite(); nm = sp and sp:getName() end)
             if nm then
                 for _, p in ipairs(FLAM_PREFIX) do
                     if string.sub(nm, 1, #p) == p then why = (p == "walls_" and "a wall") or (p == "fencing_" and "a fence") or "something that burns"; return end

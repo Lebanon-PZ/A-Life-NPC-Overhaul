@@ -77,6 +77,7 @@ U.CAMP = {
     { "bond", "Bond up nearest", "The nearest person within 10 tiles likes you a lot more" },
     { "heal", "Heal around me", "Full health for every A-Life person within 25 tiles" },
     { "unbusy", "Unstick around me", "Clears stance + walk cooldown for everyone within 25 tiles" },
+    { "visit", "Visit: send nearest", "The nearest person walks over to look at your base (hosting, questions, the lot)" },
 }
 function W:new(x, y, w, h)
     local o = ISCollapsableWindow.new(self, x, y, w, h)

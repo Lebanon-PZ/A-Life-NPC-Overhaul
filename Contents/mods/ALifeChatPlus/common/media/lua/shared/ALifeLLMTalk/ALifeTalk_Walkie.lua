@@ -92,8 +92,9 @@ function K.myRadio(player)
     local best = W.scan(player)
     if best ~= nil and best.on and best.p > 0 then return best end
     local placed = nil
-    pcall(function()
-        local sq = player:getCurrentSquare()
+    local sq = nil
+    pcall(function() sq = player:getCurrentSquare() end)
+    if sq ~= nil then pcall(function() -- no square yet right after spawn / while the cell loads
         local cell = getCell()
         for dx = -3, 3 do for dy = -3, 3 do
             local s = cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
@@ -106,7 +107,7 @@ function K.myRadio(player)
                 end
             end
         end end
-    end)
+    end) end
     if placed ~= nil and placed.on and placed.p > 0 then return placed end
     return best or placed
 end

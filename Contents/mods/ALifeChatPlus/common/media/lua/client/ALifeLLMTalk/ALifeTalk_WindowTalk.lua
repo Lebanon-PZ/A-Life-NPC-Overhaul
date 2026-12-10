@@ -99,6 +99,8 @@ L.LINES = {
     { id = "ACP_OATH", label = "That oath you swore me. Did you mean it?", only = "sworn" },
     -- 0.8.8 UI: only when someone you know of really wants them dead (ALifeGoals.wantsDead); runs ALifeGoals.warn
     { id = "ACP_WARN", label = "Watch your back. Someone wants you dead.", only = "warn" },
+    -- only while they are visiting your base (docs/PLAN-VISIT.md, "Scout, obvious")
+    { id = "ACP_WHO", label = "Who sent you?", only = "visit" },
 }
 L.SAY_ROW = { id = "ACP_SAY_TYPE", label = "Say something..." }
 L.HELP_ROW = { id = "ACP_SAY_HELP", label = "(What can I tell them?)" }
@@ -162,7 +164,8 @@ function L.rows(win)
     local cameo = uid ~= nil and strangerKey(uid) or nil
     local isSworn = uid ~= nil and sworn(uid) or false
     for _, def in ipairs(L.LINES) do
-        if def.only == nil or (def.only == "gabe" and cameo == "gabe") or (def.only == "sworn" and isSworn) or (def.only == "warn" and L.warnable(uid)) then
+        if def.only == nil or (def.only == "gabe" and cameo == "gabe") or (def.only == "sworn" and isSworn) or (def.only == "warn" and L.warnable(uid))
+                or (def.only == "visit" and type(ALifeVisitUI) == "table" and uid ~= nil and ALifeVisitUI.visits[tostring(uid)] ~= nil) then
             out[#out + 1] = row(def)
         end
     end

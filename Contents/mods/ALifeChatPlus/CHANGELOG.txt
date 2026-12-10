@@ -2,6 +2,31 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 9 2026: MAJOR, hosting visitors (docs/PLAN-VISIT.md, not played). Someone who comes to look walks to your gate (found by itself) or
+  waits at your
+  base edge, follows you round, remarks on what they see, asks up to two questions on the answer strip (typed answers
+  work too), and decides when their mood tips. A chip says how it is going
+  (back after a reload). Multiplayer: the arrival popup does not pause. Residents who know them speak up (or
+  whose old group fought theirs). They may
+  want one condition first (someone comes too, no guard, own bed). Lies about food or walls are found out later.
+  Hostile groups can send a scout (on their own too): caught by what they do, or they report your camp or steal and slip off. People can
+  turn up uninvited. Settings "Visitors: ..." under Your camp and base; off = the old quick look.
+- Dec 9 2026: fixed your wood and metal barricades vanishing once NPCs live with you. Residents count as A-Life
+  outpost members, and A-Life lets them take apart any barricade blocking them inside their site. Now they only take
+  apart barricades NPCs built; yours stay, they go around or wait (ALifeKeepBarricades, setting keepPlayerBarricades).
+- Dec 9 2026: fixed error "attempted index: getX of non-table: null" (ALifeTalk_Walkie myRadio) right after spawn.
+- Dec 9 2026: honest scavenging feeds A-Life's gear growth again (Evolution.onEvent, one roll per real building, none
+  when dry) and its home restock on arrival. Both were skipped since 0.6.0.
+- Dec 9 2026: scavenge loot by place: gun stores, police, army, hunting, security, prison, fire station, camping rooms.
+  Squads short on guns, armor or ammo look wider and go for those first; an armed building is an extra gear roll.
+  Setting scavengeArmsFirst (not played).
+- Dec 8 2026: "meet me at base" is now a real visit (not played): they and their crew walk there, look around,
+  then decide at the join bar, helped by food in your stores, free beds and your people. A letter says what they chose.
+  Before, a yes moved them in on the spot. Settings visitFirst, recruitJoinBar, recruitMeetBar, visitFoodBonus,
+  visitBedBonus, visitPeopleBonus, visitLookHours, visitArriveTiles, visitGiveUpDays.
+- Dec 8 2026: fixed "nice to meet you" making people move into your base (loose match read it as "meet me at").
+- Dec 8 2026: fixed error "attempted index: getName of non-table: null" (ALifeBeds isBed): objects with no sprite
+  no longer throw or hide a bed on the same square. Same guard added to the other sprite-name reads.
 - Dec 7 2026, live test fixes (docs/LIVE-TEST-2026-12-06.md entries 1-3, 5-19; entry 4 Enter glitch still open;
   old fails / new passes outside the game, not played):
   Map news strip movable (presets, drag, A-Qo-Life auto) (1). Radio scan follows game speed, "stay tuned" hints (2).

@@ -35,9 +35,18 @@ D.cfg = {
     houseCap = 40,                          -- items a building can give at most
     percentBase = 25,                       -- A-Life's Offline_LootPercent default = 1.0x haul
     cacheCap = 2000,
+    armsLook = 3,                           -- a squad short on guns/armor/ammo weighs this many times more buildings
 }
+-- armed places (vanilla B42 room names, substring): where guns, ammo and armor really are
+D.ARMED = { "gunstore", "policegunstorage", "policeswat", "policelocker", "policestorage", "armystorage", "armysurplus", "armytent", "military", "hunting", "security" }
 -- expected items per room (tuning values); a room name matches by substring, first match wins
 D.ROOMS = {
+    -- armed places first ("policegarage" must not match "garage"); vanilla B42 room names
+    { "gunstore", { ammo = 6, tools = 1 } }, { "policegunstorage", { ammo = 8 } }, { "policeswat", { ammo = 5, med = 1 } },
+    { "armystorage", { ammo = 6, med = 2, food = 2 } }, { "armysurplus", { ammo = 2, tools = 2, food = 2, misc = 1 } },
+    { "armytent", { ammo = 2, med = 1, food = 2 } }, { "military", { ammo = 4, med = 1 } }, { "hunting", { ammo = 4, tools = 1 } },
+    { "police", { ammo = 2, med = 1, misc = 1 } }, { "security", { ammo = 1, misc = 1 } }, { "prison", { med = 1, misc = 1 } },
+    { "fire", { med = 3, tools = 2 } }, { "camping", { food = 2, tools = 1, misc = 2 } },
     { "kitchen", { food = 8, misc = 1 } }, { "pantry", { food = 6 } }, { "bathroom", { med = 3 } },
     { "garage", { tools = 3, misc = 2 } }, { "shed", { tools = 2, misc = 1 } }, { "storage", { tools = 2, misc = 2, food = 1 } },
     { "bedroom", { misc = 1, med = 0.5, ammo = 0.2 } }, { "living", { misc = 1, food = 0.5 } }, { "dining", { food = 1 } },
@@ -189,8 +198,10 @@ function D.defAt(x, y)
     return def
 end
 -- up to n eligible buildings around (x, y), nearest first; radii = the rings to probe
-function D.findNear(x, y, n, radii, angles)
+function D.findNear(x, y, n, radii, angles, prefer)
     local out, seen = {}, {}
+    local want = n
+    if prefer then n = n * D.cfg.armsLook end -- look wider, then take preferred ones first
     radii, angles = radii or D.cfg.probeRadii, angles or D.cfg.probeAngles
     local center = D.defAt(x, y)
     local function try(def)
@@ -207,6 +218,15 @@ function D.findNear(x, y, n, radii, angles)
             try(D.defAt(x + math.cos(ang) * r, y + math.sin(ang) * r))
             if #out >= n then break end
         end
+    end
+    if prefer and #out > 0 then
+        local take = {}
+        for pass = 1, 2 do
+            for _, def in ipairs(out) do
+                if #take < want and (prefer(def) == (pass == 1)) then take[#take + 1] = def end
+            end
+        end
+        return take
     end
     return out
 end
@@ -290,19 +310,44 @@ function D.haul(def)
     return out
 end
 function D.isFoodType(t) return D.KINDS[t] == "food" end
+-- a building with a gun store / police / army / hunting room in it
+function D.isArmed(def)
+    for _, name in ipairs(roomNames(def)) do
+        for _, a in ipairs(D.ARMED) do if string.find(name, a, 1, true) then return true end end
+    end
+    return false
+end
+-- the brain's arms want: a squad short on guns, armor or ammo (A-Life's own gear record, q.evo) goes for armed places first
+function D.wantsArms(record)
+    if type(record) ~= "table" then return false end
+    local members = math.max(1, type(record.members) == "table" and #record.members or 1)
+    local evo = record.evo
+    if type(evo) ~= "table" then return true end
+    local guns = type(evo.guns) == "table" and #evo.guns or 0
+    local cloth = type(evo.cloth) == "table" and #evo.cloth or 0
+    if guns < members or cloth < members then return true end
+    local E = PA().Evolution
+    if fn(E, "ammoTotal") then
+        local ok, n = pcall(E.ammoTotal, evo)
+        if ok and tonumber(n) and tonumber(n) < members * 6 then return true end -- A-Life's full-power line (powerScale)
+    end
+    return false
+end
 
 ----------------------------------------------------------------------------------------------------------------
 -- take from real buildings near (x, y): marks them derelict, returns the item types and how many buildings
 ----------------------------------------------------------------------------------------------------------------
-function D.lootNear(x, y, nBuildings, by, radii, angles)
-    local defs = D.findNear(x, y, nBuildings, radii, angles)
+function D.lootNear(x, y, nBuildings, by, radii, angles, prefer)
+    local defs = D.findNear(x, y, nBuildings, radii, angles, prefer)
     local types = {}
+    local armed = 0
     for _, def in ipairs(defs) do
         for _, t in ipairs(D.haul(def)) do types[#types + 1] = t end
+        if D.isArmed(def) then armed = armed + 1 end
         D.mark(def, by)
     end
     if #defs == 0 then D.stats.dry = D.stats.dry + 1 end
-    return types, #defs
+    return types, #defs, armed
 end
 
 ----------------------------------------------------------------------------------------------------------------
@@ -323,7 +368,10 @@ function D.onArrive(orig, record, roll)
         local s = L.settings or {}
         local want = (tonumber(s.housesMinimum) or 1) + math.floor((type(roll) == "function" and roll() or 0) * (tonumber(s.housesSpan) or 3))
         D.applied = true -- from here buildings are marked and items given: never fall back to A-Life's roll
-        local types, houses = D.lootNear(x, y, want, record.factionId)
+        local prefer = (setting("scavengeArmsFirst") ~= false and D.wantsArms(record)) and D.isArmed or nil
+        local types, houses, armed = D.lootNear(x, y, want, record.factionId, nil, nil, prefer)
+        armed = tonumber(armed) or 0
+        if armed > 0 then D.stats.armed = (D.stats.armed or 0) + armed end
         local given, overflow = 0, 0
         if #types > 0 and fn(L, "give") then given, overflow = L.give(record, types, roll) end
         record.lootHouses = (tonumber(record.lootHouses) or 0) + houses
@@ -335,6 +383,14 @@ function D.onArrive(orig, record, roll)
             L.metrics.overflow = (L.metrics.overflow or 0) + (tonumber(overflow) or 0)
         end
         D.stats.items = D.stats.items + (tonumber(given) or 0)
+        -- A-Life's gear growth for a good trip (Evolution.onEvent), as its own onArrive does: one roll per REAL building, none when dry
+        local E = PA().Evolution
+        if houses > 0 and fn(E, "onEvent") then pcall(E.onEvent, record, "scavenge", houses + armed, tonumber(record.lastSimulatedHours) or 0) end
+    end
+    -- A-Life's home resupply on arrival (its onArrive does this for every arrival; we replaced it for scavenge trips)
+    local E = PA().Evolution
+    if fn(E, "restock") and type(record) == "table" and record.homeNodeId ~= nil and record.nodeId == record.homeNodeId then
+        pcall(E.restock, record, tonumber(record.lastSimulatedHours) or 0)
     end
     local St = PA().Stash
     if fn(St, "depositHome") then return St.depositHome(record) end

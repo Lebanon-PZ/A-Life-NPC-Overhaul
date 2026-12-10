@@ -46,7 +46,8 @@ function D.isBed(sq)
     pcall(function()
         local objs = sq:getObjects()
         for i = 0, objs:size() - 1 do
-            local name = tostring(objs:get(i):getSprite():getName() or "")
+            local sp = objs:get(i):getSprite()   -- some objects have no sprite
+            local name = tostring(sp and sp:getName() or "")
             if string.find(name, "bedding", 1, true) or string.find(string.lower(name), "_bed", 1, true) then yes = true; break end
         end
     end)

@@ -126,12 +126,14 @@ function G:render()
                 elseif ch == "x" then r, g, b, txt = 0.35, 0.35, 0.35, "" elseif ch == "." then txt = "." else txt = "-" end
                 if self.works[i] == p.cur then self:drawRectBorder(x + 2, ry + 1, cw - 4, rh - 2, 0.8 * a, 0.95, 0.85, 0.4) end
                 self:drawTextCentre(txt, x + cw / 2, ry + 4, r, g, b, a, f)
+                if p.noguard and string.find(self.works[i], "guard", 1, true) then self:drawRect(x + cw - 8, ry + 3, 5, 5, 0.95, 1, 0.72, 0.2) end
             end
             for i = 1, 3 do
                 local ch = string.sub(p.shifts or "---", i, i)
                 local r, g, b = 0.6, 0.6, 0.6
                 if ch == "W" then r, g, b = 0.4, 0.9, 0.4 elseif ch == "G" then r, g, b = 0.9, 0.6, 0.35 elseif ch == "S" then r, g, b = 0.55, 0.7, 0.95 end
                 self:drawTextCentre(WT.SWORD[ch] or "-", sx + (i - 1) * sw + sw / 2, ry + 4, r, g, b, a, f)
+                if p.noguard then self:drawRect(sx + i * sw - 8, ry + 3, 5, 5, 0.95, 1, 0.72, 0.2) end
             end
             local doing = self:labelOf(p.cur)
             if not p.near and p.why then doing = doing .. "  (" .. p.why .. ")" end

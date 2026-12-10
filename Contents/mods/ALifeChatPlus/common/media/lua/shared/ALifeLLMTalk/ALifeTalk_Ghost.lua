@@ -1179,7 +1179,7 @@ function K.fillContext(playerNum, context, worldObjects, test)
         pcall(function() local t = o:getTextureName(); label = nm ~= "" and nm or t end)
         context:addOption(tr("Down", "Plan: take this down ({1})", label), nil, function()
             local spr = nil
-            pcall(function() spr = o:getSprite():getName() end)
+            pcall(function() local sp = o:getSprite(); spr = sp and sp:getName() end)
             send("ghostDown", { x = x, y = y, z = z, name = nm, label = label, north = (function() local n = false; pcall(function() n = o:getNorth() end); return n end)(), sprite = spr })
         end)
     end

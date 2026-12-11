@@ -36,6 +36,18 @@ if ($lua -ne $logs) { Copy-UserFiles $logs $lua }
 $HelperVer = "0.9.0"
 # 0.8.12: an Ollama model name (letters, digits . _ : / - only): nothing in it a shell could read
 function ValidModel([string]$m) { return ($m -match '^[A-Za-z0-9._:/\-]{1,120}$') -and ($m -notmatch '\.\.') -and ($m -notmatch '^[-/]') }
+# audit M10: downloads only from Ollama's own library or Hugging Face (hf.co/...), never another server a name points at
+function ModelSourceOk([string]$m) {
+  if ($m -notmatch '^([^/]+)/') { return $true }
+  $first = ([string]$Matches[1]).ToLower()
+  if ($first -notmatch '[.:]') { return $true }  # namespace/model on Ollama's own library
+  return @("hf.co", "huggingface.co", "registry.ollama.ai") -contains $first
+}
+# audit M10: the game's command file can be written by any mod, so deleting, installing and autostart ask on this PC
+# first (Windows' own Yes/No box, in front of every window). No answer in 60 s = No.
+function Confirm-Helper([string]$text) {
+  try { return ((New-Object -ComObject WScript.Shell).Popup($text, 60, "A-Life NPC Overhaul helper", 4 + 32 + 4096) -eq 6) } catch { return $false }
+}
 # 0.8.12: the AI tab's choices (Zomboid\Lua\alifeai_setup.txt) win over model.txt and survive mod updates
 function SetupSetting([string]$key) {
   $f = Join-Path $script:lua "alifeai_setup.txt"
@@ -50,7 +62,9 @@ function SetupSetting([string]$key) {
 function ReadModel {
   $m = SetupSetting "model"
   if ($m -and (ValidModel $m)) { return $m }
-  (Get-Content (Join-Path $script:here "model.txt") -TotalCount 1).Trim()
+  $m = (Get-Content (Join-Path $script:here "model.txt") -TotalCount 1).Trim()
+  if (ValidModel $m) { return $m }  # audit H9: every model name is checked before it reaches a command line
+  return "gemma3:4b"  # the shipped default
 }
 # 0.8.11.2: model.txt key=value settings (warmup=, fallback=, num_ctx=); 0.8.12: alifeai_setup.txt first
 function ModelSetting([string]$key, $default) {
@@ -69,7 +83,8 @@ function FallbackModel([string]$m) {
   if (-not (Test-Path $f)) { return $null }
   $kv = @{}
   try { foreach ($l in (Get-Content $f -Encoding UTF8)) { if ($l -match '^(\w+)=(.*)$') { $kv[$Matches[1]] = $Matches[2] } } } catch {}
-  if ($kv["from"] -eq $m -and $kv["to"]) { return $kv }
+  # audit H9: this file is in the game's Lua folder (any mod can write it); the name goes on a command line
+  if ($kv["from"] -eq $m -and $kv["to"] -and (ValidModel ([string]$kv["to"]))) { return $kv }
   return $null
 }
 $model = ReadModel
@@ -368,6 +383,7 @@ function Check-Cmd {
   if ($script:Actions -notcontains $act) { HLog ("ignored unknown command '" + ($act -replace '[^\w]', '?') + "'"); JobStatus $id "unknown" "failed" 0 "unknown action"; return }
   if (@("pull", "delete") -contains $act) {
     if (-not (ValidModel $arg)) { JobStatus $id $act "failed" 0 "bad model name"; return }
+    if ($act -eq "pull" -and -not (ModelSourceOk $arg)) { JobStatus $id $act "failed" 0 "only models from Ollama's library or hf.co" $arg; return }
   } elseif ($act -eq "autostart" -or $act -eq "power") {
     if (@("on", "off") -notcontains $arg) { JobStatus $id $act "failed" 0 "on or off only"; return }
   } else { $arg = "" }
@@ -375,6 +391,13 @@ function Check-Cmd {
   $jobBusy = $script:job -ne $null -and -not $script:job.HasExited
   if ($jobBusy -and @("pull", "delete", "warm", "test", "get_ollama", "voice_install", "voice_remove", "voice_sample", "voice_install_hd", "voice_remove_hd", "voice_sample_hd") -contains $act) { JobStatus $id $act "failed" 0 "busy: another job is still running" $arg; return }
   HLog ("command " + $act + " " + $arg + " (id " + $id + ")")
+  $ask = @{ delete = "Delete the AI model " + $arg + " from this PC?"; get_ollama = "Install Ollama (the local AI) on this PC?";
+    voice_install = "Download and install NPC voices (about 200 MB)?"; voice_install_hd = "Download and install HD NPC voices (about 9 GB)?";
+    voice_remove = "Remove the NPC voice files from this PC?"; voice_remove_hd = "Remove the HD NPC voice files from this PC?" }
+  if ($act -eq "autostart" -and $arg -eq "on") { $ask[$act] = "Start the A-Life helper with Windows?" }
+  if ($ask.ContainsKey($act) -and -not (Confirm-Helper ($ask[$act] + "`n`n(The game asked for this. Choose No if you didn't.)"))) {
+    HLog ("command " + $act + " not confirmed on this PC"); JobStatus $id $act "failed" 0 "not confirmed on this PC" $arg; return
+  }
   $fb = Join-Path $script:lua "alifeai_model_fallback.txt"
   switch ($act) {
     "restart" {
@@ -518,6 +541,7 @@ while ($true) {
     # a model picked in model.txt that isn't downloaded yet: download it once, quietly
     if ($st.model -eq "missing") {
       if ($pull -ne $null -and -not $pull.HasExited) { $st.model = "downloading" }
+      elseif (-not $pulled[$model] -and -not (ModelSourceOk $model)) { $pulled[$model] = $true; HLog ("not downloading " + $model + ": only Ollama's library or hf.co") }
       elseif (-not $pulled[$model]) {
         $pulled[$model] = $true
         $pull = Start-Process ollama -ArgumentList ("pull " + $model) -WindowStyle Hidden -PassThru

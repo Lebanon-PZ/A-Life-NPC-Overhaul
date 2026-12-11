@@ -35,6 +35,40 @@ $script:FallbackModel = [string](ModelSetting "fallback" "gemma3:4b")
 $script:AskTimeout = 20
 # 0.5.1 cloud AI: <Zomboid>\Lua\alifeai_cloud.txt (enabled=true, url, key, model). The key is never printed.
 $script:Cloud = $null
+# audit H10: the game's alifeai_cloud.txt is in a folder every mod can read and write. The key goes only over https
+# to a known provider (or to this PC: LM Studio, Player2); more providers can be allowed in
+# %LOCALAPPDATA%\ALifeNPCOverhaul\cloud_hosts.txt. A key typed in the game moves to cloud_key.txt there (key=saved).
+$script:CloudHosts = @("openrouter.ai", "api.openai.com", "api.groq.com", "api.deepseek.com", "api.mistral.ai")
+$script:CloudData = Join-Path $env:LOCALAPPDATA "ALifeNPCOverhaul"
+function Cloud-UrlOk([string]$u) {
+  try { $x = [Uri]($u.Trim()) } catch { return $false }
+  if (-not $x.IsAbsoluteUri -or $x.UserInfo) { return $false }
+  $h = $x.Host.ToLower()
+  if (@("127.0.0.1", "localhost", "[::1]", "::1") -contains $h) { return @("http", "https") -contains $x.Scheme }
+  if ($x.Scheme -ne "https") { return $false }
+  $hosts = @($script:CloudHosts)
+  $f = Join-Path $script:CloudData "cloud_hosts.txt"
+  if (Test-Path -LiteralPath $f) {
+    foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) { $t = ([string]$l).Trim().ToLower(); if ($t -match '^[a-z0-9.\-]{1,253}$') { $hosts += $t } }
+  }
+  return $hosts -contains $h
+}
+function Cloud-Key([string]$k) {
+  $k = $k.Trim(); $f = Join-Path $script:CloudData "cloud_key.txt"
+  $enc = New-Object System.Text.UTF8Encoding($false)
+  if ($k -and $k -ne "saved") {
+    try {
+      New-Item -ItemType Directory -Force -Path $script:CloudData | Out-Null
+      [IO.File]::WriteAllText($f, $k + "`n", $enc)
+      $cf = Join-Path $LuaDir "alifeai_cloud.txt"
+      $lines = @(Get-Content -LiteralPath $cf -Encoding UTF8 | ForEach-Object { if ($_ -match '^\s*key\s*=') { "key=saved" } else { $_ } })
+      [IO.File]::WriteAllText($cf, (($lines -join "`n") + "`n"), $enc)
+    } catch {}
+    return $k
+  }
+  if ($k -eq "saved") { try { return ([string](Get-Content -LiteralPath $f -TotalCount 1 -Encoding UTF8)).Trim() } catch { return "" } }
+  return ""
+}
 function Load-Cloud {
   $f = Join-Path $LuaDir "alifeai_cloud.txt"
   if (-not (Test-Path $f)) { return $null }
@@ -49,20 +83,43 @@ function Load-Cloud {
   $p2 = ([string]$c["provider"]).ToLower() -eq "player2" -or ([string]$c["url"]) -match '^https?://(127\.0\.0\.1|localhost):4315(/|$)'
   if ($p2) { if (-not $c["url"]) { $c["url"] = "http://127.0.0.1:4315/v1" }; if (-not $c["model"]) { $c["model"] = "player2" } }
   elseif (-not $c["url"] -or -not $c["key"] -or -not $c["model"]) { return $null }
+  if (-not (Cloud-UrlOk ([string]$c["url"]))) {
+    Write-Host "Cloud AI: that address is not https to a known provider (more can be allowed in cloud_hosts.txt); using the local AI."
+    return $null
+  }
+  $c["key"] = Cloud-Key ([string]$c["key"])
+  if (-not $p2 -and -not $c["key"]) { return $null }
   $cap = 150; try { $cap = [int]$c["max_per_hour"] } catch {}; if ($cap -lt 1) { $cap = 150 }
+  # audit M7: never above the limit in %LOCALAPPDATA%\ALifeNPCOverhaul\cloud_cap.txt (1200 when missing)
+  $limit = 1200; try { $limit = [Math]::Max(1, [int]([string](Get-Content -LiteralPath (Join-Path $script:CloudData "cloud_cap.txt") -TotalCount 1)).Trim()) } catch {}
+  if ($cap -gt $limit) { $cap = $limit }
   return @{ url = $c["url"].TrimEnd("/"); key = [string]$c["key"]; model = $c["model"]; cap = $cap; p2 = $p2 }
 }
 $script:Cloud = Load-Cloud
 # Windows PowerShell 5.1 may default to TLS 1.0; cloud providers need TLS 1.2+
 if ($script:Cloud) { try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {} }
 function Cloud-Budget {
-  # shared with the Python bridge: alifeai_cloud_usage.txt (hour, used)
+  # shared with the Python bridges. Audit M7: counted in %LOCALAPPDATA%\ALifeNPCOverhaul (not the game's folder),
+  # under the same lock file they use, so two bridges can't both spend the whole cap.
   $h = [int][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 3600)
-  $p = Join-Path $LuaDir "alifeai_cloud_usage.txt"; $used = 0
-  try { $kv = @{}; foreach ($l in (Get-Content $p)) { if ($l -match '^(\w+)=(\d+)$') { $kv[$matches[1]] = [int]$matches[2] } }
-        if ($kv["hour"] -eq $h) { $used = $kv["used"] } } catch {}
-  if ($used -ge $script:Cloud.cap) { throw "cloud hourly cap reached" }
-  try { Set-Content -LiteralPath $p -Value ("hour=" + $h + "`nused=" + ($used + 1)) -NoNewline } catch {}
+  try { New-Item -ItemType Directory -Force -Path $script:CloudData | Out-Null } catch {}
+  $p = Join-Path $script:CloudData "cloud_usage.txt"; $lk = Join-Path $script:CloudData "cloud_usage.lock"; $used = 0
+  $fs = $null; $t0 = [DateTime]::UtcNow
+  while ($fs -eq $null -and ([DateTime]::UtcNow - $t0).TotalSeconds -lt 2) {
+    try { $fs = [IO.File]::Open($lk, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
+    catch {
+      try { if (([DateTime]::UtcNow - (Get-Item -LiteralPath $lk).LastWriteTimeUtc).TotalSeconds -gt 10) { Remove-Item -LiteralPath $lk -Force } } catch {}
+      Start-Sleep -Milliseconds 20
+    }
+  }
+  try {
+    try { $kv = @{}; foreach ($l in (Get-Content -LiteralPath $p)) { if ($l -match '^(\w+)=(\d+)$') { $kv[$matches[1]] = [int]$matches[2] } }
+          if ($kv["hour"] -eq $h) { $used = $kv["used"] } } catch {}
+    if ($used -ge $script:Cloud.cap) { throw "cloud hourly cap reached" }
+    try { [IO.File]::WriteAllText($p, ("hour=" + $h + "`nused=" + ($used + 1) + "`n"), (New-Object System.Text.UTF8Encoding($false))) } catch {}
+  } finally {
+    if ($fs -ne $null) { $fs.Close(); try { Remove-Item -LiteralPath $lk -Force } catch {} }
+  }
 }
 # one model call: Ollama as before, or the cloud endpoint. $json is the Ollama-style body (string).
 function LLM([string]$json, [int]$timeout) {
@@ -338,7 +395,7 @@ function Write-Atomic($path, [string]$text) {
 }
 
 if (-not (Test-Path $LuaDir)) { Write-Host "Can't find $LuaDir - is Zomboid installed for this user?"; Read-Host; exit 1 }
-if ($script:Cloud) { $Model = $script:Cloud.model; Write-Host ("A-Life AI bridge | CLOUD " + $script:Cloud.model + " at " + $script:Cloud.url + " | " + $LuaDir) } else { Write-Host "A-Life AI bridge | model $Model | $LuaDir" }
+if ($script:Cloud) { $Model = $script:Cloud.model; $lu = "?"; try { $uu = [Uri]$script:Cloud.url; $lu = $uu.Scheme + "://" + $uu.Host } catch {}; Write-Host ("A-Life AI bridge | CLOUD " + $script:Cloud.model + " at " + $lu + " | " + $LuaDir) } else { Write-Host "A-Life AI bridge | model $Model | $LuaDir" }
 # 0.8.11.2: warm-up waits warmup= seconds (model.txt, default 180: a big model's first load is slow). A failure says
 # which: Ollama not running (refused) or Ollama up but the model too slow to load (timeout). A model that won't load
 # falls back to fallback= (default gemma3:4b, if downloaded) and tells the game (alifeai_model_fallback.txt).
@@ -414,6 +471,8 @@ while ($true) {
       foreach ($l in $lines) { $i = $l.IndexOf("="); if ($i -gt 0) { $req[$l.Substring(0, $i)] = $l.Substring($i + 1) } }
       Remove-Item -LiteralPath $f.FullName -Force
       $didOne = $true
+      # audit M8: the id becomes part of a file name (alifeai_resp_<id>.txt); any mod can write a request file
+      if ([string]$req.id -notmatch '^[A-Za-z0-9_\-]{1,64}$') { Write-Host "request skipped: bad id"; continue }
       if ($req.mode -eq "note") {
         if ($req.kind -eq "sign") { $user = "Kind: sign. The group's name is $($req.group). Write only the words painted on the sign." }
         else { $user = "Kind: $($req.kind). Group: $($req.group) ($($req.squad)). What they are doing: $($req.task). Direction to them from here: $($req.dir), $($req.far). Day $($req.day). Their base name if relevant: $($req.base). What they know about the stranger: $($req.known)" }

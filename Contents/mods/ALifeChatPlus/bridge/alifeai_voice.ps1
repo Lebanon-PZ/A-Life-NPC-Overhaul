@@ -15,9 +15,19 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.Speech
 Add-Type @"
 using System; using System.Runtime.InteropServices;
-public static class KeyState { [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey); }
+public static class KeyState { [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid); }
 "@
 function Down { return ([KeyState]::GetAsyncKeyState($Key) -band 0x8000) -ne 0 }
+# audit M9: only while the game's window is in front (if Windows can't say, as before)
+function GameFocused {
+  try {
+    $fp = [uint32]0
+    [void][KeyState]::GetWindowThreadProcessId([KeyState]::GetForegroundWindow(), [ref]$fp)
+    return (Get-Process -Id $fp -ErrorAction Stop).ProcessName -match '^(ProjectZomboid(64|32)?|java|javaw)$'
+  } catch { return $true }
+}
 function Now-Ms { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Write-Atomic($path, [string]$text) {
   $tmp = "$path.$PID.tmp"
@@ -71,6 +81,7 @@ while ($true) {
   if ($t - $lastBeat -gt 2000) { Write-Atomic (Join-Path $LuaDir "alifeai_voice_alive.txt") "$t`n"; $lastBeat = $t }
   if ($Mode -eq "ptt") {
     if (-not (Down)) { Start-Sleep -Milliseconds 30; continue }
+    if (-not (GameFocused)) { while (Down) { Start-Sleep -Milliseconds 30 }; continue }
     $parts = @(); $conf = 1.0
     while (Down) {
       $r = $engine.Recognize([TimeSpan]::FromSeconds(4))

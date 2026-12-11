@@ -248,7 +248,8 @@ def ollama_env():
 
 def fallback_model(m):
     kv = C.read_kv(os.path.join(LUA, "alifeai_model_fallback.txt"))
-    if kv and kv.get("from") == m and kv.get("to"):
+    # audit H9: the file is in the game's Lua folder (any mod can write it); only a plain model name is used
+    if kv and kv.get("from") == m and kv.get("to") and C.valid_model(kv.get("to")):
         return kv
     return None
 
@@ -734,6 +735,9 @@ class Helper:
             if not C.valid_model(arg):
                 job_status(jid, act, "failed", 0, "bad model name")
                 return
+            if act == "pull" and not C.model_source_ok(arg):  # audit M10
+                job_status(jid, act, "failed", 0, "only models from Ollama's library or hf.co", arg)
+                return
         elif act in ("autostart", "power"):
             if arg not in ("on", "off"):
                 job_status(jid, act, "failed", 0, "on or off only")
@@ -915,7 +919,7 @@ class Helper:
                 if st["model"] == "missing":
                     if self.pull is not None and self.pull.poll() is None:
                         st["model"] = "downloading"
-                    elif self.model not in self.pulled and C.valid_model(self.model):
+                    elif self.model not in self.pulled and C.valid_model(self.model) and C.model_source_ok(self.model):
                         self.pulled.add(self.model)
                         self.pull = subprocess.Popen([ollama_bin() or "ollama", "pull", self.model], stdout=subprocess.DEVNULL,
                                                      stderr=subprocess.DEVNULL, start_new_session=True)

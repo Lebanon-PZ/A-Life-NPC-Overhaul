@@ -159,8 +159,13 @@ def entry_text(e):
     return f"{who} said \"{_one(e.get('x'), 120)}\""
 
 
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+
+
 def sanitize(value, limit=80):
     s = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value or "").strip())[:limit].strip("._")
+    if s.split(".", 1)[0].upper() in _WIN_RESERVED:  # audit L6: Windows can't make files named CON, NUL...
+        s = "_" + s
     return s or "unknown"
 
 

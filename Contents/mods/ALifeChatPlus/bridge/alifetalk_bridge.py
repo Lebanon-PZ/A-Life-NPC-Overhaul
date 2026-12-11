@@ -2650,12 +2650,25 @@ def load_cloud(lua_dir):
     if cfg.get("enabled", "false").lower() not in ("true", "yes", "1", "on") or (not cfg.get("key") and not p2) \
             or not cfg.get("url") or not cfg.get("model"):
         return {}
+    # audit H10: https to a known provider or this PC only, and the key kept outside the game's Lua folder
+    try:
+        import alifeai_common as AC
+    except ImportError:
+        log("cloud AI: alifeai_common.py is missing; cloud AI stays off")
+        return {}
+    if not AC.cloud_url_ok(cfg["url"]):
+        log("cloud AI: the address in alifeai_cloud.txt is not https to a known provider; using the local AI "
+            "(more providers can be allowed in " + os.path.join(AC.data_dir(), "cloud_hosts.txt") + ")")
+        return {}
+    cfg["key"] = AC.cloud_key(lua_dir, cfg.get("key"))
+    if not cfg["key"] and not p2:
+        return {}
     try:
         cap = int(cfg.get("max_per_hour", "150"))
     except ValueError:
         cap = 150
     return {"url": cfg["url"].rstrip("/"), "key": cfg["key"], "model": cfg["model"],
-            "background": cfg.get("background", "off").lower(), "max_per_hour": max(1, cap),
+            "background": cfg.get("background", "off").lower(), "max_per_hour": AC.cloud_cap(cap),  # audit M7
             "profile": cfg.get("profile", "full").lower(), "player2": p2}
 
 
@@ -2688,29 +2701,18 @@ class CloudLLM(Ollama):
         return self.options()
 
     def _budget(self):
-        """max_per_hour is shared by both bridges (this one and the PowerShell one) through alifeai_cloud_usage.txt."""
+        """max_per_hour is shared by every bridge. Audit M7: counted in the helper's own folder, under a lock."""
+        import alifeai_common as AC
         h = int(time.time() // 3600)
-        path = os.path.join(self.a.dir, "alifeai_cloud_usage.txt")
-        used = 0
-        try:
-            with open(path, encoding="utf-8") as f:
-                kv = dict(l.strip().split("=", 1) for l in f if "=" in l)
-            if int(kv.get("hour", -1)) == h:
-                used = int(kv.get("used", 0))
-        except (OSError, ValueError):
-            used = self.used if self.hour == h else 0
         if h != self.hour:
             self.hour = h
             if self.state == "cap":
                 self.set_state("ok")
-        if used >= self.c["max_per_hour"]:
+        used = AC.cloud_spend(self.c["max_per_hour"])
+        if used is None:
             self.set_state("cap", f"{self.c['max_per_hour']} requests this hour")
             raise OllamaBusy("cloud hourly cap reached")
         self.used = used + 1
-        try:
-            write_atomic(path, f"hour={h}\nused={self.used}\n")
-        except Exception:
-            pass
 
     def _body(self, body):
         """Ollama-style body -> OpenAI chat body."""
@@ -3374,7 +3376,8 @@ def run(args):
     elif cloud:
         args.model = cloud["model"]
         args.profile_name = cloud.get("profile") or "full"
-        log(f"Cloud AI: {cloud['model']} at {cloud['url']}  (background {cloud['background']}, max {cloud['max_per_hour']} "
+        import alifeai_common as AC  # audit L6: only scheme and host in the log
+        log(f"Cloud AI: {cloud['model']} at {AC.url_for_log(cloud['url'])}  (background {cloud['background']}, max {cloud['max_per_hour']} "
             f"requests/hour, profile {args.profile_name}; key from {CLOUD_FILE}, not logged)")
         try:
             log(f"Cloud AI answered the test in {ollama.preload():.1f}s")

@@ -36,7 +36,30 @@ function Rep-Scrub([string]$text, [string]$homeDir, [string]$user) {
     foreach ($h in @($homeDir, $homeDir.Replace("\", "/"), $homeDir.Replace("/", "\"))) { $text = $text.Replace($h, "<home>") }
   }
   if ($user -and $user.Length -ge 3) { $text = [regex]::Replace($text, [regex]::Escape($user), "<user>", "IgnoreCase") }
+  # audit M5: also hide IP addresses, Steam ids and server names (console.txt holds other players' and servers' details)
+  $text = [regex]::Replace($text, '\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b', "<ip>")
+  $text = [regex]::Replace($text, '(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?)(?![\w:])', "<ip>")
+  $text = [regex]::Replace($text, '\b7656119\d{10}\b', "<steamid>")
+  $text = [regex]::Replace($text, '(?i)(-?server\s*name\s*[=:]?\s*)\S+', '${1}<server>')
   return $text
+}
+# audit M5: the daily counters live in this PC's settings folder, not the Lua folder any mod can write
+function Rep-StateFile([string]$luaDir, [string]$name) {
+  $d = $luaDir
+  if ($env:APPDATA) {
+    $d = Join-Path $env:APPDATA "ALifeNPCOverhaul"
+    try { if (-not (Test-Path -LiteralPath $d)) { [void](New-Item -ItemType Directory -Path $d -Force) } } catch { $d = $luaDir }
+  }
+  return (Join-Path $d $name)
+}
+# audit M5: the helper itself asks before each report leaves this PC. No answer in 60 s, or No, means not sent.
+# $script:RepConfirm can be set to a scriptblock in tests.
+function Rep-Confirm([string]$what) {
+  if ($script:RepConfirm) { return [bool](& $script:RepConfirm $what) }
+  try {
+    $msg = "A-Life NPC Overhaul wants to send a bug report to the mod author.`n`n" + $what + "`n`nIt includes the end of console.txt (your user name, IP addresses and Steam ids are removed). Send it?"
+    return ((New-Object -ComObject WScript.Shell).Popup($msg, 60, "A-Life NPC Overhaul: send bug report?", 4 + 32 + 4096) -eq 6)
+  } catch { return $false }
 }
 function Rep-Url($cfg, [string]$bridgeDir) {
   # $cfg and $bridgeDir are kept for callers; neither can choose the address any more (audit H2/M5)
@@ -153,7 +176,7 @@ function Send-ManualReport([string]$luaDir, [string]$bridgeDir, [string]$helperV
   $cfg = Rep-Cfg (Join-Path $luaDir "alifeai_report.txt"); if ($cfg -eq $null) { $cfg = @{} }
   $url = Rep-Url $cfg $bridgeDir
   if (-not $url) { Rep-Result $luaDir $id "nourl" "no report address set"; return "nourl" }
-  $sp = Join-Path $luaDir "alifeai_report_manual_state.json"
+  $sp = Rep-StateFile $luaDir "alifeai_report_manual_state.json"
   $st = $null; try { $st = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
   $day = (Get-Date -Format "yyyy-MM-dd")
   $sent = 0; if ($st -ne $null -and $st.day -eq $day) { $sent = [int]$st.count }
@@ -175,6 +198,7 @@ function Send-ManualReport([string]$luaDir, [string]$bridgeDir, [string]$helperV
   if (-not $short) { $short = "(no note)" }
   $title = Rep-Scrub ("Report: " + $short + " (mod " + $ver + ")") $homeDir $user
   if ($title.Length -gt 100) { $title = $title.Substring(0, 97) + "..." }
+  if (-not (Rep-Confirm ("Your note: " + $short))) { Rep-Result $luaDir $id "failed" "not confirmed on this PC"; return "failed" }
   $res = Rep-Send $url $content $files $title $post
   if (-not $res.ok) {
     if (Get-Command HLog -ErrorAction SilentlyContinue) { HLog ("manual bug report not sent: " + $res.err) }
@@ -203,7 +227,7 @@ function Send-BugReport([string]$luaDir, [string]$bridgeDir, [string]$helperVer,
   $offs = Rep-Offs $health
   if (-not $offs) { return $null }
   $digest = Rep-Sha1 $offs
-  $sp = Join-Path $luaDir "alifeai_report_state.json"
+  $sp = Rep-StateFile $luaDir "alifeai_report_state.json"
   $st = $null; try { $st = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
   if ($st -ne $null -and $st.last -eq $digest) { return $null }
   $day = (Get-Date -Format "yyyy-MM-dd")
@@ -216,6 +240,12 @@ function Send-BugReport([string]$luaDir, [string]$bridgeDir, [string]$helperVer,
   if ($console) { $files += @{ name = "console.txt"; text = (Rep-Scrub $console $homeDir $user) } }
   $content = Rep-Scrub (Rep-Content $health $offs $helperVer $aiState) $homeDir $user
   $title = Rep-Scrub (Rep-Title $health $offs) $homeDir $user
+  if (-not (Rep-Confirm ("Some mod features turned themselves off: " + $title))) {
+    # remember the answer for this list, so a No is not asked again every minute
+    $new = [ordered]@{ last = $digest; day = $day; count = $sent }
+    try { [IO.File]::WriteAllText($sp, ($new | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false))) } catch {}
+    return $false
+  }
   $res = Rep-Send $url $content $files $title $post
   $ok = $res.ok; $err = $res.err
   if ($err) {

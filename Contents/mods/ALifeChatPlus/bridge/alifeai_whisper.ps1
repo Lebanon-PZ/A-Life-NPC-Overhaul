@@ -27,6 +27,8 @@ Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("winmm.dll", CharSet = CharSet.Auto)] public static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
   // Windows' recorder often ignores the requested format (gives 8-bit 11 kHz). Whisper needs 16-bit 16 kHz mono.
   public static string To16k(string inPath, string outPath) {
@@ -88,6 +90,15 @@ if ($Key -eq 0) {
   else { $Key = 0x14; Write-Host "ptt_key.txt: unknown key '$name', using Caps Lock" }
 }
 function Down { ([W]::GetAsyncKeyState($Key) -band 0x8000) -ne 0 }
+# audit M9: the key is read system-wide, so it only records while the game's window is the one in front
+# (holding it while typing in another program records nothing). If Windows can't say, it records as before.
+function GameFocused {
+  try {
+    $fp = [uint32]0
+    [void][W]::GetWindowThreadProcessId([W]::GetForegroundWindow(), [ref]$fp)
+    return (Get-Process -Id $fp -ErrorAction Stop).ProcessName -match '^(ProjectZomboid(64|32)?|java|javaw)$'
+  } catch { return $true }
+}
 function Now-Ms { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Write-Atomic($path, [string]$text) {
   $tmp = "$path.$PID.tmp"
@@ -251,6 +262,7 @@ while ($true) {
   $t = Now-Ms
   if ($t - $lastBeat -gt 2000) { Write-Atomic (Join-Path $LuaDir "alifeai_voice_alive.txt") "$t`n"; $lastBeat = $t }
   if (-not (Down)) { Start-Sleep -Milliseconds 25; continue }
+  if (-not (GameFocused)) { while (Down) { Start-Sleep -Milliseconds 25 }; continue }
   Mci "close rec"
   Mci "open new type waveaudio alias rec"
   Mci "set rec format tag pcm"

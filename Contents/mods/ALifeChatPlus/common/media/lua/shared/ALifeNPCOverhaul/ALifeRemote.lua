@@ -10,6 +10,7 @@
 -- Single player / MP server: nothing changes (no wrap, direct calls). Only names exposed here cross the network.
 require "ALifeNPCOverhaul/AA_Side"
 require "ALifeNPCOverhaul/ALifeCmd"
+require "ALifeNPCOverhaul/ALifePolicy"
 ALifeRemote = ALifeRemote or {}
 local R = ALifeRemote
 R.VERSION = ALifeSide.MOD_VERSION
@@ -108,6 +109,11 @@ function R.run(player, a)
             args[i] = scalar(v) and v or nil
             j = j + 1
         end
+    end
+    -- audit C1: a declared check (ALifePolicy.guardCall) can refuse a button for this sender (MP server only)
+    if type(ALifePolicy) == "table" and type(ALifePolicy.callOk) == "function" and not ALifePolicy.callOk(player, a.fn, args) then
+        R.metrics.refused = R.metrics.refused + 1
+        return false
     end
     R.metrics.ran = R.metrics.ran + 1
     local ok, e = ALifeSide.with(player, f, unpack(args, 1, spec.n + 1))

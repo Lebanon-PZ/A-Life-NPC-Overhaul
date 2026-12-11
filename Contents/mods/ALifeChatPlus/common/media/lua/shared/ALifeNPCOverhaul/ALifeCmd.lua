@@ -5,7 +5,10 @@
 --   Handlers: ALifeCmd.onServer(name, fn(player, args)), ALifeCmd.onClient(name, fn(payload)).
 -- Args cross the network, so only plain strings / numbers / booleans (and plain tables, 3 levels deep) are sent;
 -- strings are capped. A handler that errors logs one line and is switched off for the session.
+-- Audit H3: on an MP server a handler that fails on one client's message stays on for everyone; the failure is
+-- counted for that sender (ALifePolicy), and each sender has a per-command rate limit.
 require "ALifeNPCOverhaul/AA_Side"
+require "ALifeNPCOverhaul/ALifePolicy"
 ALifeCmd = ALifeCmd or {}
 local C = ALifeCmd
 local TAG = "[ALifeCmd]"
@@ -22,7 +25,10 @@ local function log(msg) print(TAG .. " " .. tostring(msg)) end
 local function isMPClient() return ALifeSide.client() end
 local function isMPServer() return ALifeSide.server() end
 
-function C.onServer(name, f) C.server[name] = f end
+function C.onServer(name, f)
+    if C.server[name] ~= nil and C.server[name] ~= f then log("onServer '" .. tostring(name) .. "' registered twice; the last one wins") end
+    C.server[name] = f
+end
 function C.onClient(name, f) C.client[name] = f end
 
 local function cleanValue(v, depth)
@@ -54,12 +60,17 @@ function C.clean(args)
     return cleanValue(args, 0) or {}
 end
 
-local function run(kind, list, name, a, b)
+local function run(kind, list, name, a, b, net)
     local f = list[name]
     if f == nil then C.metrics.dropped = C.metrics.dropped + 1; return false, nil end
     local key = kind .. ":" .. name
     if C.off[key] then return false, nil end
     local ok, out = pcall(f, a, b)
+    if not ok and net then
+        -- audit H3: one client's bad message never switches the feature off for every player
+        if type(ALifePolicy) == "table" and type(ALifePolicy.failed) == "function" then pcall(ALifePolicy.failed, a, name, out) end
+        return false, nil
+    end
     if not ok then
         C.off[key] = true
         log(kind .. " handler '" .. name .. "' failed, off for this session: " .. tostring(out))
@@ -101,7 +112,13 @@ end
 
 function C.onClientCommand(module, command, player, args)
     if module ~= C.MODULE then return end
-    C.handle(player, command, args)
+    -- audit H3: per-player, per-command rate limit (and a sender that keeps failing is ignored for a while)
+    if type(ALifePolicy) == "table" and type(ALifePolicy.gate) == "function" and not ALifePolicy.gate(player, command) then
+        C.metrics.dropped = C.metrics.dropped + 1
+        return
+    end
+    C.metrics.handled = C.metrics.handled + 1
+    run("server", C.server, command, player, C.clean(args), true)
 end
 function C.onServerCommand(module, command, args)
     if module ~= C.MODULE then return end

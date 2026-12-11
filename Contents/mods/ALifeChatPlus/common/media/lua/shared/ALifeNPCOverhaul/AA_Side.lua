@@ -414,14 +414,21 @@ function S.byKey(key)
     return nil
 end
 -- single player: you're the host. MP: admin power (vanilla B42 getRole():hasAdminPower(); 42.21 server side
--- unverified, guarded) or any access level above "None"
+-- unverified, guarded). Audit H1: when the role answers, its answer is final (a "no" used to fall through to the
+-- access level and accept any non-empty name). Only when there is no role to ask is the access level used, and then
+-- only the names in S.ADMIN_LEVELS count.
+S.ADMIN_LEVELS = S.ADMIN_LEVELS or { admin = true, moderator = true, overseer = true, gm = true }
 function S.isAdmin(player)
     if S.sp() then return true end
     if player == nil then return false end
-    local ok, yes = pcall(function() return player:getRole():hasAdminPower() end)
-    if ok and yes == true then return true end
+    local role = nil
+    local okR = pcall(function() role = player:getRole() end)
+    if okR and role ~= nil then
+        local ok, yes = pcall(function() return role:hasAdminPower() end)
+        if ok then return yes == true end
+    end
     local ok2, lvl = pcall(function() return player:getAccessLevel() end)
-    return ok2 and type(lvl) == "string" and lvl ~= "" and string.lower(lvl) ~= "none"
+    return ok2 and type(lvl) == "string" and S.ADMIN_LEVELS[string.lower(lvl)] == true
 end
 print("[ALifeSide] ready " .. S.VERSION .. ": world logic " .. (S.world() and "here" or "on the server") .. ", UI " .. (S.ui() and "here" or "none") .. ", one side switch per file (ALifeSide.hooks)")
 return S

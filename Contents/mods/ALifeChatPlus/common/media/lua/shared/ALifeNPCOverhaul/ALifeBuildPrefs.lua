@@ -664,10 +664,7 @@ end
 ----------------------------------------------------------------------------------------------------------------
 local function isAdmin(player)
     if not (type(ALifeSide) == "table" and ALifeSide.mpServer()) then return true end -- single player: your world
-    local a = nil
-    pcall(function() a = player:getAccessLevel() end)
-    a = a ~= nil and string.lower(tostring(a)) or "none"
-    return a ~= "none" and a ~= ""
+    return ALifeSide.isAdmin(player) == true -- audit H1: one admin check for the whole mod (AA_Side)
 end
 local function ownClaim(player, bb)
     if not fn(M, "playerBase") then return false end

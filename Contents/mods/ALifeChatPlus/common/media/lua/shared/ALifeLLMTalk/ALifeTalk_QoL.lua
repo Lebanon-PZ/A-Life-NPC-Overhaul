@@ -489,6 +489,18 @@ if type(ALifeRemote) == "table" then
     R.expose("plOrder", 3, 4)
     R.expose("plRecall", 1, 2)
     R.expose("qoRun", 2, 3)
+    -- audit C1: on an MP server, orders to one person need that person to be the sender's (ALifePolicy: MP only).
+    -- args are the server-side list: plOrder(uid, placeId, mode, player), plRecall(uid, player), qoRun(id, uid, player)
+    if type(ALifePolicy) == "table" and type(ALifePolicy.guardCall) == "function" then
+        local Pol = ALifePolicy
+        Pol.guardCall("plOrder", "owner", function(player, a) return Pol.mayCommand(player, a[1], "order") end)
+        Pol.guardCall("plRecall", "owner", function(player, a) return Pol.mayCommand(player, a[1], "recall") end)
+        Pol.guardCall("qoRun", "owner", function(player, a)
+            local o = M.qoById[tostring(a[1])]
+            if o == nil or o.who ~= "person" then return true end -- party orders reach only the sender's own party
+            return Pol.mayCommand(player, a[2], o.id == "wait" and "hold" or o.id)
+        end)
+    end
     R.expose("bulkOrder1", 3, 4)
     R.share(M.QOL_VIEW, function() local st = store(); return { elog = st.elog, places = st.places, plOrders = st.plOrders } end)
 end

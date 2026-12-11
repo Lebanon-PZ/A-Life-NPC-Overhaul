@@ -1,0 +1,192 @@
+-- A-Life NPC Overhaul (security audit C1 / H3): WHO MAY DO WHAT FROM THE NETWORK.
+-- Only an MP server ever refuses anything here. Single player and the host's own calls never reach these checks
+-- (every check starts with ALifeSide.mpServer() and a known sender), so single-player play is unchanged.
+--   ALifePolicy.declare(name, kind)    : the policy a network name has ("owner", "self", "admin", "anyone", ...).
+--                                        Names with none are listed once at server start (ALifePolicy.undeclared()).
+--   ALifePolicy.gate(player, name)     : per-player, per-command rate limit + a sender that keeps sending broken
+--                                        commands is ignored for a while. Never switches a feature off for everyone.
+--   ALifePolicy.failed(player, name, e): a handler failed on one sender's input: counted for that sender only.
+--   ALifePolicy.mayCommand(player, uid, verb) : may this player give this NPC an order (party, place, RTS)?
+--   ALifePolicy.settlerMine(player, uid)      : does this settler live at this player's base?
+--   ALifePolicy.near(player, uid, tiles)      : is the NPC's body within tiles of the player?
+require "ALifeNPCOverhaul/AA_Side"
+ALifePolicy = ALifePolicy or {}
+local P = ALifePolicy
+P.VERSION = ALifeSide.MOD_VERSION
+P.NEAR = 30                -- tiles: ordering an NPC that is nobody's companion needs you to be this close
+P.BASE_RADIUS = 60         -- tiles from your base's centre: the same radius M.baseState counts settlers in
+P.RATE = { burst = 60, perSec = 30 }        -- most commands
+P.RATE_READ = { burst = 400, perSec = 150 } -- window reads / views (a window asks many small reads at once)
+P.READ_NAMES = { mread = true, mviewAsk = true, settingsGet = true }
+P.FAIL_LIMIT = 20          -- broken commands from one sender inside FAIL_WINDOW_MS ...
+P.FAIL_WINDOW_MS = 60000
+P.IGNORE_MS = 60000        -- ... = that sender is ignored this long (everyone else is unaffected)
+P.kinds = P.kinds or {}
+P.metrics = P.metrics or { refused = 0, limited = 0, failed = 0, ignored = 0 }
+local buckets, fails = {}, {}
+local lastSweep = 0
+local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
+local function M() return type(ALifeLLMTalk) == "table" and ALifeLLMTalk or nil end
+local function nowMs() if type(getTimestampMs) == "function" then return getTimestampMs() end return os.time() * 1000 end
+local function on(player) return player ~= nil and ALifeSide.mpServer() end
+local function keyOf(player) local k = ALifeSide.keyOf(player); return k and tostring(k) or "?" end
+
+function P.declare(name, kind) if type(name) == "string" then P.kinds[name] = tostring(kind or "anyone") end end
+-- per-name checks for window buttons (ALifeRemote.expose -> "mcall") and reads ("mread"). check(player, args): args is
+-- the server-side argument list exactly as the function will get it (the sender already put in its slot).
+P.calls = P.calls or {}
+P.reads = P.reads or {}
+function P.guardCall(name, kind, check) P.declare(name, kind); P.calls[name] = check end
+function P.guardRead(name, kind, check) P.declare(name, kind); P.reads[name] = check end
+local function runCheck(list, player, name, args)
+    if not (player ~= nil and ALifeSide.mpServer()) then return true end
+    local f = list[name]
+    if type(f) ~= "function" then return true end
+    local ok, yes = pcall(f, player, args)
+    if ok and yes ~= false then return true end
+    P.metrics.refused = P.metrics.refused + 1
+    if not ok then print("[ALifePolicy] check for '" .. tostring(name) .. "' failed (refused): " .. tostring(yes)) end
+    return false
+end
+function P.callOk(player, name, args) return runCheck(P.calls, player, name, args) end
+function P.readOk(player, name, args) return runCheck(P.reads, player, name, args) end
+-- names registered with ALifeCmd.onServer / ALifeRemote.expose / ALifeRemote.readable that declare no policy
+function P.undeclared()
+    local out = {}
+    local function scan(t, prefix)
+        if type(t) ~= "table" then return end
+        for name in pairs(t) do if P.kinds[name] == nil then out[#out + 1] = prefix .. tostring(name) end end
+    end
+    if type(ALifeCmd) == "table" then scan(ALifeCmd.server, "cmd:") end
+    if type(ALifeRemote) == "table" then scan(ALifeRemote.calls, "call:"); scan(ALifeRemote.reads, "read:") end
+    table.sort(out)
+    return out
+end
+
+-- ------------------------------------------------------------------------------- rate limit + bad senders (H3)
+local function sweep(now)
+    if now - lastSweep < 600000 then return end
+    lastSweep = now
+    buckets, fails = {}, {}
+end
+function P.gate(player, name)
+    if not on(player) then return true end
+    local now = nowMs()
+    sweep(now)
+    local who = keyOf(player)
+    local f = fails[who]
+    if f ~= nil and f.till ~= nil then
+        if now < f.till then P.metrics.ignored = P.metrics.ignored + 1; return false end
+        fails[who] = nil
+    end
+    local rate = P.READ_NAMES[name] and P.RATE_READ or P.RATE
+    local mine = buckets[who]
+    if mine == nil then mine = {}; buckets[who] = mine end
+    local b = mine[name]
+    if b == nil then b = { n = rate.burst, at = now }; mine[name] = b end
+    b.n = math.min(rate.burst, b.n + (now - b.at) * rate.perSec / 1000)
+    b.at = now
+    if b.n < 1 then
+        P.metrics.limited = P.metrics.limited + 1
+        if not b.warned then b.warned = true; print("[ALifePolicy] " .. who .. " sends '" .. tostring(name) .. "' too fast; extra calls dropped") end
+        return false
+    end
+    b.n = b.n - 1
+    b.warned = nil
+    return true
+end
+function P.failed(player, name, e)
+    P.metrics.failed = P.metrics.failed + 1
+    local now = nowMs()
+    local who = player ~= nil and keyOf(player) or "?"
+    local f = fails[who]
+    if f == nil or now - f.from > P.FAIL_WINDOW_MS then f = { from = now, n = 0, logged = {} }; fails[who] = f end
+    f.n = f.n + 1
+    if not f.logged[name] then
+        f.logged[name] = true
+        print("[ALifePolicy] '" .. tostring(name) .. "' failed on input from " .. who .. " (the handler stays on for everyone): " .. tostring(e))
+    end
+    if f.n >= P.FAIL_LIMIT and f.till == nil then
+        f.till = now + P.IGNORE_MS
+        print("[ALifePolicy] " .. who .. " sent " .. f.n .. " broken commands in a minute; ignoring them for " .. math.floor(P.IGNORE_MS / 1000) .. " s")
+    end
+end
+function P.refused(player, name, why)
+    P.metrics.refused = P.metrics.refused + 1
+    return false, why or "refused"
+end
+
+-- ------------------------------------------------------------------------------- NPC ownership (C1)
+local function shellXY(uid)
+    local pa = ProjectALife
+    if not (type(pa) == "table" and fn(pa.Talk, "shellFor")) then return nil end
+    local x, y = nil, nil
+    pcall(function() local sh = pa.Talk.shellFor(tostring(uid)); if sh ~= nil then x, y = sh:getX(), sh:getY() end end)
+    return x, y
+end
+local function playerXY(player)
+    local x, y = nil, nil
+    pcall(function() x, y = player:getX(), player:getY() end)
+    return x, y
+end
+function P.near(player, uid, tiles)
+    local x, y = shellXY(uid)
+    local px, py = playerXY(player)
+    if x == nil or px == nil then return false end
+    tiles = tonumber(tiles) or P.NEAR
+    return (x - px) ^ 2 + (y - py) ^ 2 <= tiles * tiles
+end
+-- our settler row (x / y = the base spot they settled at), else the patch's roster entry
+local function settlerEntry(uid)
+    local m = M()
+    if fn(m, "settlerOf") then local ok, e = pcall(m.settlerOf, uid); if ok and type(e) == "table" then return e end end
+    local T = ALifeTalkPatch
+    if fn(T, "settlerOf") then local ok, e = pcall(T.settlerOf, uid); if ok and type(e) == "table" then return e end end
+    return nil
+end
+function P.settlerMine(player, uid)
+    if not on(player) then return true end
+    local e = settlerEntry(tostring(uid))
+    if e == nil then return false end
+    local m = M()
+    if not fn(m, "playerBase") then return false end
+    local ok, b = pcall(m.playerBase, player)
+    if not ok or type(b) ~= "table" or not tonumber(b.x1) then return false end
+    local ex, ey = tonumber(e.x), tonumber(e.y)
+    if ex == nil and type(e.bounds) == "table" and tonumber(e.bounds.x1) then
+        ex, ey = (e.bounds.x1 + e.bounds.x2) / 2, (e.bounds.y1 + e.bounds.y2) / 2
+    end
+    if ex == nil or ey == nil then return false end
+    local cx, cy = (b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2
+    return (ex - cx) ^ 2 + (ey - cy) ^ 2 <= P.BASE_RADIUS * P.BASE_RADIUS
+end
+-- verb: "follow" / "hold" / "guard" / "talk" may also reach an NPC nobody owns, when you stand near them;
+-- anything else ("base", "dismiss", stances, place orders) needs them to be yours.
+P.NEAR_VERBS = { follow = true, hold = true, guard = true, talk = true }
+function P.mayCommand(player, uid, verb)
+    if not on(player) or uid == nil then return true end
+    uid = tostring(uid)
+    local m = M()
+    if fn(m, "partyOwnerOk") then
+        local ok, mine = pcall(m.partyOwnerOk, uid, player)
+        if ok and mine == false then return false end
+        if ok and mine == true then return true end
+    end
+    if fn(m, "partyIsMemberLive") then
+        local ok, live = pcall(m.partyIsMemberLive, uid, player)
+        if ok and live == true then return true end
+    end
+    if settlerEntry(uid) ~= nil then return P.settlerMine(player, uid) end
+    if P.NEAR_VERBS[tostring(verb)] then return P.near(player, uid, P.NEAR) end
+    return false
+end
+
+-- one line at server start: which network names still have no declared policy (they behave as before)
+if type(Events) == "table" and Events.OnServerStarted and type(Events.OnServerStarted.Add) == "function" then
+    Events.OnServerStarted.Add(function()
+        local ok, list = pcall(P.undeclared)
+        if ok and #list > 0 then print("[ALifePolicy] " .. #list .. " network names have no declared policy yet: " .. table.concat(list, ", ")) end
+    end)
+end
+print("[ALifePolicy] ready " .. P.VERSION .. ": MP server checks who may order NPCs, per-player rate limits")
+return P

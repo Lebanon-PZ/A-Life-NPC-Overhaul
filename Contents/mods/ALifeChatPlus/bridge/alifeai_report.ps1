@@ -4,8 +4,10 @@
 # When a mod feature switches itself off after an error, the game writes it into Zomboid\Lua\ALifeChatPlus_health.txt.
 # If enabled, this sends that file + the end of console.txt to a Discord webhook: a short message and two attachments.
 # Windows user name and home folder become <user> / <home> first. At most max_per_day a day, and only when the list
-# of features that turned off changed since the last report. Webhook: url= in alifeai_report.txt, else the first
-# line of bridge\report_url.txt (the author's; a new mod update can swap it if it gets abused). Empty = nothing sent.
+# of features that turned off changed since the last report. Audit H2/M5: the report address is never shipped with
+# the mod and never read from the game-written alifeai_report.txt (any mod can write that file). It comes only from
+# this PC's own settings: the ALIFE_REPORT_URL environment variable, else the first line of
+# %APPDATA%\ALifeNPCOverhaul\report_url.txt. Neither set = nothing is sent (state "nourl").
 
 function Rep-Cfg([string]$path) {
   $cfg = @{}
@@ -37,10 +39,12 @@ function Rep-Scrub([string]$text, [string]$homeDir, [string]$user) {
   return $text
 }
 function Rep-Url($cfg, [string]$bridgeDir) {
-  $u = [string]$cfg["url"]
-  if (-not $u) {
-    try { $u = [string](Get-Content -LiteralPath (Join-Path $bridgeDir "report_url.txt") -TotalCount 1 -Encoding UTF8) } catch { $u = "" }
+  # $cfg and $bridgeDir are kept for callers; neither can choose the address any more (audit H2/M5)
+  $u = [string]$env:ALIFE_REPORT_URL
+  if (-not $u -and $env:APPDATA) {
+    try { $u = [string](Get-Content -LiteralPath (Join-Path (Join-Path $env:APPDATA "ALifeNPCOverhaul") "report_url.txt") -TotalCount 1 -Encoding UTF8) } catch { $u = "" }
   }
+  if (-not $u) { return "" }
   $u = $u.Trim()
   if ($u -notmatch '^https://') { return "" }
   return $u

@@ -3295,12 +3295,38 @@ def read_request(path):
             raw = f.read().strip()
     except FileNotFoundError:
         return None
+    except OSError:
+        return None  # audit M13: locked or unreadable for a moment; next poll
     if not raw:
         return None
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
         return None  # partially written; next poll
+    except (ValueError, RecursionError):
+        return None  # audit M13: not JSON we can use (e.g. nested thousands deep); skipped, the loop goes on
+
+
+# audit M13: the fields the main loop reads outside handle()'s try must have the expected type
+_REQ_DICTS = ("npc", "event", "react", "bulletin", "hear", "partner", "voice", "psyche", "loss", "persona", "world")
+_REQ_LISTS = ("ilog", "line")
+
+
+def _bad_request(req):
+    if not isinstance(req.get("mode"), (str, type(None))):
+        return "mode"
+    if not isinstance(req.get("id"), (str, int, float)):
+        return "id"
+    # the game's JSON writer sends an empty Lua table as [], so an empty list is a fine "nothing" for any of these
+    for k in _REQ_DICTS:
+        v = req.get(k)
+        if v is not None and not isinstance(v, dict) and v != []:
+            return k
+    for k in _REQ_LISTS:
+        v = req.get(k)
+        if v is not None and not isinstance(v, list):
+            return k
+    return None
 
 
 _VER_WARNED = {"done": False}
@@ -3434,6 +3460,14 @@ def run(args):
         req = read_request(req_path)
         if isinstance(req, dict) and req.get("id") and req.get("id") != last_id:
             last_id = req["id"]
+            bad = _bad_request(req)  # audit M13: a request with the wrong shape is answered "fail" and skipped
+            if bad:
+                log(f"request skipped: {bad}")
+                try:
+                    write_atomic(reply_path, f"id={last_id}\nfail=1\nwhy=bad request ({bad})\nms=0\ntext=\n")
+                except Exception as e:
+                    log("reply write failed:", e)
+                continue
             t0 = time.perf_counter()
             try:  # v0.4.0 latency instrumentation: how long the request sat in the file before we saw it
                 seen_lag = max(0.0, (time.time() - os.path.getmtime(req_path)) * 1000)
@@ -3460,28 +3494,31 @@ def run(args):
             prep_ms = (time.perf_counter() - t0) * 1000
             npc = _s((req.get("npc") or {}).get("name")) or \
                 ("Knox County Radio" if req.get("mode") == "bulletin" else "someone")  # v0.5.0: no more "NPC" speaker
-            if req.get("mode") == "event":
-                ev = req.get("event") or {}
-                log(f"> event for {len(ev.get('witnesses') or [])} NPC(s): {_s(ev.get('what'), 100)} {_s(ev.get('where'), 60)}")
-            elif req.get("mode") == "death":
-                log(f"> {npc} witnesses: {_s((req.get('event') or {}).get('what'), 100)}")
-            elif req.get("mode") in ("gift", "note"):
-                log(f"> {npc} {'is handed' if req.get('mode') == 'gift' else 'got (A-Life hand-over, memory only)'}: "
-                    f"{gift_text(req)}")
-            elif req.get("mode") == "ambient":
-                log(f"> {npc} (ambient) turns to {_s((req.get('partner') or {}).get('name'), 40)}")
-            elif req.get("mode") in ("chime", "banter"):
-                log(f"> {npc} overhears ({req.get('mode')}): {_s((req.get('line') or ['', ''])[1], 120)}")
-            elif req.get("mode") in REACT_MODES:
-                log(f"> {npc} ({req.get('mode')}): {_s((req.get('react') or {}).get('what'), 120)}")
-            elif req.get("mode") == "bulletin":
-                log(f"> radio bulletin from {len((req.get('bulletin') or {}).get('events') or [])} report(s)")
-            elif req.get("mode") == "hear":
-                log(f"> overheard by {len((req.get('hear') or {}).get('listeners') or [])} NPC(s): {_s(req.get('said'), 120)}")
-            elif not (_s(req.get('said'), 200) or "").strip(" \t\r\n.,!?-"):
-                log(f"> (empty line to {npc} skipped - nothing to answer)")
-            else:
-                log(f"> you {'radio' if req.get('mode') == 'radio' else 'to'} {npc}: {_s(req.get('said'), 200)}")
+            try:  # audit M13: these console lines read the request outside handle()'s try; a bad field must not stop the bridge
+                if req.get("mode") == "event":
+                    ev = req.get("event") or {}
+                    log(f"> event for {len(ev.get('witnesses') or [])} NPC(s): {_s(ev.get('what'), 100)} {_s(ev.get('where'), 60)}")
+                elif req.get("mode") == "death":
+                    log(f"> {npc} witnesses: {_s((req.get('event') or {}).get('what'), 100)}")
+                elif req.get("mode") in ("gift", "note"):
+                    log(f"> {npc} {'is handed' if req.get('mode') == 'gift' else 'got (A-Life hand-over, memory only)'}: "
+                        f"{gift_text(req)}")
+                elif req.get("mode") == "ambient":
+                    log(f"> {npc} (ambient) turns to {_s((req.get('partner') or {}).get('name'), 40)}")
+                elif req.get("mode") in ("chime", "banter"):
+                    log(f"> {npc} overhears ({req.get('mode')}): {_s((req.get('line') or ['', ''])[1], 120)}")
+                elif req.get("mode") in REACT_MODES:
+                    log(f"> {npc} ({req.get('mode')}): {_s((req.get('react') or {}).get('what'), 120)}")
+                elif req.get("mode") == "bulletin":
+                    log(f"> radio bulletin from {len((req.get('bulletin') or {}).get('events') or [])} report(s)")
+                elif req.get("mode") == "hear":
+                    log(f"> overheard by {len((req.get('hear') or {}).get('listeners') or [])} NPC(s): {_s(req.get('said'), 120)}")
+                elif not (_s(req.get('said'), 200) or "").strip(" \t\r\n.,!?-"):
+                    log(f"> (empty line to {npc} skipped - nothing to answer)")
+                else:
+                    log(f"> you {'radio' if req.get('mode') == 'radio' else 'to'} {npc}: {_s(req.get('said'), 200)}")
+            except Exception as e:
+                log("> (request line could not be shown:", type(e).__name__, ")")
             out = {}
             mode = req.get("mode") or "reply"
             my_id = last_id
@@ -3539,21 +3576,24 @@ def run(args):
                 log(f"  timing: seen {seen_lag:.0f} ms after the game wrote it, prep {prep_ms:.0f} ms, "
                     f"model {(out.get('total_duration') or 0) / 1e6:.0f} ms, total {ms:.0f} ms")
             by_game = bool(req.get("voiceByGame")) and mode not in SELF_VOICE_MODES  # the game voices it as drawn
-            if voice is not None and result is not None and result.get("say") and not out.get("aborted") and not by_game:
-                kind = "written" if mode in WRITTEN_MODES else ("react" if mode in REACT_MODES else mode)
-                if kind in speak_modes:
-                    vz = dict(req.get("voice") or {})
-                    # HD voices (PLAN-VOICE-HD H4): how the line feels -> mild emotion (the bridge picks it, not the game)
-                    vz["tone"], vz["gesture"] = result.get("tone"), result.get("gesture")
-                    ps, npc_d = req.get("psyche") or {}, req.get("npc") or {}
-                    vz["mood"] = " ".join(str(x) for x in ((ps.get("mood") if isinstance(ps, dict) else ""), npc_d.get("mood") if isinstance(npc_d, dict) else "",
-                                                           "afraid" if isinstance(npc_d, dict) and npc_d.get("scared") else "",
-                                                           "hurt" if isinstance(npc_d, dict) and npc_d.get("hurt") else "") if x)
-                    vz["loss"] = bool((req.get("loss") or {}).get("n")) if isinstance(req.get("loss"), dict) else False
-                    if mode in ("radio", "walkie"):
-                        vz["vol"] = 1.0  # pre-1.0: it comes out of YOUR radio (their distance made far calls silent)
-                    voice.speak(req.get("uid") or npc, vz.get("sex") or (req.get("npc") or {}).get("sex"), vz.get("age"),
-                                result["say"], radio=(mode == "radio"), kind=kind, vz=vz)  # pre-1.0: vz = the NPC's locked voice
+            try:  # audit M13: a bad voice field must not stop the bridge
+                if voice is not None and result is not None and result.get("say") and not out.get("aborted") and not by_game:
+                    kind = "written" if mode in WRITTEN_MODES else ("react" if mode in REACT_MODES else mode)
+                    if kind in speak_modes:
+                        vz = dict(req.get("voice") or {})
+                        # HD voices (PLAN-VOICE-HD H4): how the line feels -> mild emotion (the bridge picks it, not the game)
+                        vz["tone"], vz["gesture"] = result.get("tone"), result.get("gesture")
+                        ps, npc_d = req.get("psyche") or {}, req.get("npc") or {}
+                        vz["mood"] = " ".join(str(x) for x in ((ps.get("mood") if isinstance(ps, dict) else ""), npc_d.get("mood") if isinstance(npc_d, dict) else "",
+                                                               "afraid" if isinstance(npc_d, dict) and npc_d.get("scared") else "",
+                                                               "hurt" if isinstance(npc_d, dict) and npc_d.get("hurt") else "") if x)
+                        vz["loss"] = bool((req.get("loss") or {}).get("n")) if isinstance(req.get("loss"), dict) else False
+                        if mode in ("radio", "walkie"):
+                            vz["vol"] = 1.0  # pre-1.0: it comes out of YOUR radio (their distance made far calls silent)
+                        voice.speak(req.get("uid") or npc, vz.get("sex") or (req.get("npc") or {}).get("sex"), vz.get("age"),
+                                    result["say"], radio=(mode == "radio"), kind=kind, vz=vz)  # pre-1.0: vz = the NPC's locked voice
+            except Exception as e:
+                log("voice failed:", e)
             if memory is not None and result is not None and not out.get("aborted"):
                 try:
                     memory.record(req, result)  # after the reply file is written: no added latency

@@ -48,7 +48,7 @@ function B.bodies()
     pcall(function()
         eachOf(getCell():getObjectList(), function(o)
             if instanceof(o, "IsoZombie") or instanceof(o, "IsoDeadBody") then
-                local md = o:getModData()
+                local md = o:hasModData() and o:getModData() or nil -- audit M12: read without creating
                 if md and md.ProjectALifeUID then
                     out[#out + 1] = { uid = md.ProjectALifeUID, x = o:getX(), y = o:getY(), turned = instanceof(o, "IsoZombie") }
                 end

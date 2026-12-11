@@ -231,7 +231,7 @@ function E.familiar(player, rollFn)
     for i = 0, math.min(n, 800) - 1 do
         local z = list:get(i)
         local md = nil
-        pcall(function() md = z:getModData() end)
+        pcall(function() if z:hasModData() then md = z:getModData() end end) -- audit M12: read without creating
         local uid = type(md) == "table" and md.TalkWasUid or nil
         if uid and E.wasOurs(uid) then
             local zx, zy = nil, nil

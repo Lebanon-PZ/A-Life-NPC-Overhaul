@@ -141,8 +141,11 @@ end
 ALifeRemote.view("radioNotebook", NB.view, {})
 
 -- network: client -> server
+NB.CLIENT_RATE = { burst = 20, perSec = 1 }
 if fn(ALifeCmd, "onServer") then
     ALifeCmd.onServer("radioHeard", function(player, a)
+        -- audit L1 (MP server only): lines heard come in at a radio's pace (20 at once, then one a second)
+        if type(ALifePolicy) == "table" and not ALifePolicy.gate(player, "radioHeard.line", NB.CLIENT_RATE) then return end
         if type(a) == "table" then pcall(NB.heard, player, a.band, a.f, a.t) end
     end)
     ALifeCmd.onServer("radioNote", function(player, a)

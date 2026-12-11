@@ -89,7 +89,7 @@ function K.store()
     d.by = type(d.by) == "table" and d.by or {}
     return d
 end
-local function transmit() if type(ModData) == "table" and fn(ModData, "transmit") and ALifeSide.server() then pcall(ModData.transmit, K.MODDATA) end end
+local function transmit() ALifeSide.transmitSoon(K.MODDATA) end -- audit M6: once per tick at most
 function K.keyOf(player)
     if type(player) == "string" then return player end
     local R = PA().Reputation
@@ -299,6 +299,7 @@ function K.dutyTick(player, stepH)
     return "on duty"
 end
 -- something handed to one of them (food / medicine)
+K.GIVE_MAX = 20 -- audit H6: most food or medicine one network message may count (MP server only)
 function K.gave(player, kind, n, toUid)
     local row = K.of(player)
     if row == nil or row.order == nil or not row.order.accepted then return nil end
@@ -442,9 +443,28 @@ function K.install()
         for k2, x in pairs(extra or {}) do v[k2] = x end
         ALifeCmd.reply(player, "memberState", v)
     end
-    ALifeCmd.onServer("memberJoin", function(player, a) local ok, why = K.join(player, type(a) == "table" and a.uid or nil); state(player, { ev = "join", ok = ok, why = why }) end)
+    ALifeCmd.onServer("memberJoin", function(player, a)
+        local uid = type(a) == "table" and a.uid or nil
+        -- audit L1 (MP server only): you ask to join someone who is standing near you
+        if ALifeSide.mpServer() and (uid == nil or type(ALifePolicy) ~= "table" or not ALifePolicy.near(player, uid, ALifePolicy.NEAR)) then
+            state(player, { ev = "join", ok = false, why = "far" }); return
+        end
+        local ok, why = K.join(player, uid); state(player, { ev = "join", ok = ok, why = why })
+    end)
     ALifeCmd.onServer("memberAnswer", function(player, a) local r, cue = K.answer(player, type(a) == "table" and a.yes == true); state(player, { ev = "answer", res = r, cue = cue }) end)
-    ALifeCmd.onServer("memberGive", function(player, a) if type(a) == "table" then local r = K.gave(player, tostring(a.kind), num(a.n, 1), a.to); state(player, { ev = "give", res = r }) end end)
+    ALifeCmd.onServer("memberGive", function(player, a)
+        if type(a) ~= "table" then return end
+        local n = num(a.n, 1)
+        -- audit H6 (MP server only): the member you handed it to must be standing near you, and one message counts
+        -- for at most one gift's worth (the client counts the food or medicine in a single hand-over)
+        if ALifeSide.mpServer() then
+            if a.to == nil or type(ALifePolicy) ~= "table" or not ALifePolicy.near(player, a.to, ALifePolicy.NEAR) then
+                state(player, { ev = "give", res = nil }); return
+            end
+            n = math.max(1, math.min(math.floor(n), K.GIVE_MAX))
+        end
+        local r = K.gave(player, tostring(a.kind), n, a.to); state(player, { ev = "give", res = r })
+    end)
     ALifeCmd.onServer("memberLeave", function(player, a) K.leave(player, "left"); state(player, { ev = "leave" }) end)
     ALifeCmd.onServer("memberPull", function(player, a) state(player, { ev = "pull" }) end)
     K.installed = true

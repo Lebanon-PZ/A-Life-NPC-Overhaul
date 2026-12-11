@@ -20,6 +20,7 @@ C.off = C.off or {}
 C.metrics = C.metrics or { sent = 0, handled = 0, replied = 0, dropped = 0 }
 C.MAX_STR = 300
 C.MAX_KEYS = 40
+C.MAX_KEY_LEN = 64 -- audit L2
 
 local function log(msg) print(TAG .. " " .. tostring(msg)) end
 local function isMPClient() return ALifeSide.client() end
@@ -44,11 +45,16 @@ local function cleanValue(v, depth)
     if t == "boolean" then return v end
     if t == "table" and depth < 3 then
         local out, n = {}, 0
+        -- audit L2: every entry counts toward MAX_KEYS (also ones that clean to nothing), and a key longer than
+        -- MAX_KEY_LEN characters, or a number key that isn't a real number, is dropped
         for k, x in pairs(v) do
             if n >= C.MAX_KEYS then break end
-            if type(k) == "string" or type(k) == "number" then
+            n = n + 1
+            local tk = type(k)
+            local keyOk = (tk == "string" and #k <= C.MAX_KEY_LEN) or (tk == "number" and k == k and k ~= math.huge and k ~= -math.huge)
+            if keyOk then
                 local c = cleanValue(x, depth + 1)
-                if c ~= nil then out[k] = c; n = n + 1 end
+                if c ~= nil then out[k] = c end
             end
         end
         return out

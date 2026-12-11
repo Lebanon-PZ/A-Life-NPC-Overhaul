@@ -184,6 +184,8 @@ function WL.unpin(player, args)
     if type(args) ~= "table" or args.id == nil then return false end
     local f = WL.store().facts[tostring(args.id)]
     if f == nil or f.k ~= "pin" then return false end
+    -- audit L1 (MP server only): you can only take off a pin you can see on your own map
+    if ALifeSide.mpServer() then local p, key = WL.pdata(player); if not WL.visible(f, p, key) then return false end end
     if f.pl and fn(M, "plRemove") then pcall(M.plRemove, f.pl) end
     WL.gone(f.id, "you took the pin off", WL.keyOf(player))
     return true
@@ -333,7 +335,9 @@ end
 -- W11 tell / sell what you know
 ----------------------------------------------------------------------------------------------------------------
 local function canReach(player, b, uid)
-    if uid ~= nil then local mb = baseOfUid(uid); if mb and mb.id == b.id then return true end end
+    -- audit H6: on an MP server, "talking to one of them" needs that person to be standing near you
+    local talking = uid ~= nil and (not ALifeSide.mpServer() or (type(ALifePolicy) == "table" and ALifePolicy.near(player, uid, ALifePolicy.NEAR)))
+    if talking then local mb = baseOfUid(uid); if mb and mb.id == b.id then return true end end
     return WL.heard(b.x, b.y)
 end
 function WL.tellList(player, args)
@@ -353,6 +357,7 @@ function WL.tellList(player, args)
     end
     return { to = tostring(args.to), name = WL.cap(tostring(b.name)), list = out }
 end
+WL.TELL_COOLDOWN_MS = 5000
 function WL.tell(player, args)
     if type(args) == "table" and args.to == nil and args.uid ~= nil then local mb = baseOfUid(args.uid); if mb then args.to = mb.id end end
     local B = BRx()
@@ -447,7 +452,11 @@ if type(Cmd) == "table" and fn(Cmd, "onServer") then
     Cmd.onServer("wlBuyList", function(player, args) reply(player, "wlOffers", WL.buyList(player, args)) end)
     Cmd.onServer("wlBuy", function(player, args) local ok, w = WL.buy(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") }) end)
     Cmd.onServer("wlTellList", function(player, args) reply(player, "wlTellOpts", WL.tellList(player, args)) end)
-    Cmd.onServer("wlTell", function(player, args) local ok, w = WL.tell(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") }) end)
+    Cmd.onServer("wlTell", function(player, args)
+        -- audit H6: one tell every few seconds per player (each one is worth reputation); MP server only
+        if type(ALifePolicy) == "table" and not ALifePolicy.cooldown(player, "wlTell", WL.TELL_COOLDOWN_MS) then reply(player, "wlDone", { ok = false, words = "Give them a moment." }); return end
+        local ok, w = WL.tell(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") })
+    end)
 end
 local R = ALifeRemote
 if type(R) == "table" and fn(R, "view") then

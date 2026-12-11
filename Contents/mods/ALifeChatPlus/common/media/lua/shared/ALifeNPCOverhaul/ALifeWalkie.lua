@@ -507,13 +507,35 @@ function W.listeners(player, ch, px, py, range)
     return out
 end
 
+-- audit H6: on an MP server, where you stand and how far your radio reaches come from your own character on the
+-- server, not from the message (a modified client could call from anywhere on the map). on / power / channel still
+-- come from the message: the radio's switch and dial may change on the client before the server sees it.
+-- Single player and the host: the facts pass through unchanged.
+function W.serverFacts(player, args)
+    if not (player ~= nil and ALifeSide.mpServer()) then return args end
+    local f = {}
+    for k, v in pairs(args) do f[k] = v end
+    f.x, f.y = num(call(player, "getX"), nil), num(call(player, "getY"), nil)
+    local K = ALifeTalkWalkie
+    local r = nil
+    if type(K) == "table" and type(K.myRadio) == "function" then
+        local ok, v = pcall(K.myRadio, player)
+        if ok then r = v end
+    else
+        local ok, v = pcall(W.scan, player)
+        if ok then r = v end
+    end
+    if type(r) ~= "table" or num(r.r, 0) <= 0 then f.range = nil else f.range = num(r.r, 0) end
+    return f
+end
+
 -- { uid, kind, ch, on, power, range, x, y, text }
 function W.serverCall(player, args)
     if type(args) ~= "table" or type(args.uid) ~= "string" or not W.KINDS[args.kind] then return nil end
     W.metrics.calls = W.metrics.calls + 1
     local res = { uid = args.uid, kind = args.kind, ok = false, lines = {} }
     if not W.on() then res.why = "off_setting"; return res end
-    local ok, why, info = W.reach(player, args.uid, args)
+    local ok, why, info = W.reach(player, args.uid, W.serverFacts(player, args))
     info = info or {}
     local record = info.record
     res.name = record and W.nameOf(record) or "Someone"

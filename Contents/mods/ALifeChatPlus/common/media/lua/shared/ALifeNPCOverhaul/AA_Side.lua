@@ -312,11 +312,73 @@ end
 -- pre-1.0 (P5/P6): "THE PLAYER" FOR WORLD MODULES that have no player at hand (camp-wide work, world events): the
 -- player being handled, else on a server the camp's player (ALifeLLMTalk.homePlayer: the one whose base it is), else
 -- the first online player; single player / MP client: the local player (same as getSpecificPlayer(0)).
+-- audit M6: GLOBAL MODDATA SENT AT MOST ONCE PER TICK. S.transmitSoon(name) marks a global ModData table as changed;
+-- one OnTick handler sends each marked table once. 100 changes in one tick = one transmit. Only the server sends
+-- (single player and MP clients: nothing to do, as before). With no OnTick to hook, it sends at once.
+S.txPending = S.txPending or {}
+function S.transmitFlush()
+    local p = S.txPending
+    local name = next(p)
+    while name ~= nil do
+        p[name] = nil
+        if type(ModData) == "table" and type(ModData.transmit) == "function" then pcall(ModData.transmit, name) end
+        name = next(p)
+    end
+end
+function S.transmitSoon(name)
+    if not server() or type(name) ~= "string" then return false end
+    if not S.txHooked then
+        local tick = type(Events) == "table" and type(Events.OnTick) == "table" and Events.OnTick or nil
+        if tick ~= nil and type(tick.Add) == "function" then
+            S.txHooked = true
+            tick.Add(function() if next(S.txPending) ~= nil then S.transmitFlush() end end)
+        else
+            if type(ModData) == "table" and type(ModData.transmit) == "function" then pcall(ModData.transmit, name) end
+            return true
+        end
+    end
+    S.txPending[name] = true
+    return true
+end
+
+-- audit M3: when a player-made base exists but nobody online has one (its owner is offline), there is no camp
+-- player: camp events wait (callers skip on nil) instead of landing on whoever joined first. A server where nobody
+-- has made a base keeps the old fallback. Single player / MP client: unchanged.
+S.campCache = S.campCache or { at = -1e12 }
+function S.playerBaseExists()
+    local now = type(getTimestampMs) == "function" and getTimestampMs() or 0
+    local c = S.campCache
+    if now >= c.at and now - c.at < 2000 then return c.yes end
+    local yes = false
+    pcall(function()
+        local j = ProjectALifeJimmy
+        if type(j) == "table" and type(j.BaseAreas) == "table" and type(j.BaseAreas.list) == "function" then
+            for _, b in ipairs(j.BaseAreas.list() or {}) do
+                if type(b) == "table" and b.ownerKind == "player" then yes = true; return end
+            end
+        end
+    end)
+    c.at, c.yes = now, yes
+    return yes
+end
+local function hasBase(p)
+    local M = ALifeLLMTalk
+    if p == nil or type(M) ~= "table" or type(M.alifeBase) ~= "function" then return false end
+    local ok, b = pcall(M.alifeBase, p)
+    return ok and b ~= nil
+end
 function S.campPlayer()
     if S.cur ~= nil then return S.cur end
     if server() then
         local M = ALifeLLMTalk
-        if type(M) == "table" and type(M.homePlayer) == "function" then local ok, p = pcall(M.homePlayer); if ok and p ~= nil then return p end end
+        if type(M) == "table" and type(M.homePlayer) == "function" then
+            local ok, p = pcall(M.homePlayer)
+            if ok and p ~= nil then
+                if not hasBase(p) and S.playerBaseExists() then return nil end
+                return p
+            end
+        end
+        if S.playerBaseExists() then return nil end
         return S.online()[1]
     end
     return S.localPlayer()

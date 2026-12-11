@@ -9,6 +9,8 @@
 --   ALifePolicy.mayCommand(player, uid, verb) : may this player give this NPC an order (party, place, RTS)?
 --   ALifePolicy.settlerMine(player, uid)      : does this settler live at this player's base?
 --   ALifePolicy.near(player, uid, tiles)      : is the NPC's body within tiles of the player?
+--   ALifePolicy.cooldown(player, name, ms)    : one action per player per name every ms (MP server only)
+--   ALifePolicy.knows(player, uid)            : may this player read about this person (M2)?
 require "ALifeNPCOverhaul/AA_Side"
 ALifePolicy = ALifePolicy or {}
 local P = ALifePolicy
@@ -24,6 +26,7 @@ P.IGNORE_MS = 60000        -- ... = that sender is ignored this long (everyone e
 P.kinds = P.kinds or {}
 P.metrics = P.metrics or { refused = 0, limited = 0, failed = 0, ignored = 0 }
 local buckets, fails = {}, {}
+local cooldowns = {}
 local lastSweep = 0
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 local function M() return type(ALifeLLMTalk) == "table" and ALifeLLMTalk or nil end
@@ -67,9 +70,10 @@ end
 local function sweep(now)
     if now - lastSweep < 600000 then return end
     lastSweep = now
-    buckets, fails = {}, {}
+    buckets, fails, cooldowns = {}, {}, {}
 end
-function P.gate(player, name)
+-- rate (optional): { burst, perSec } for this name instead of the default
+function P.gate(player, name, rate)
     if not on(player) then return true end
     local now = nowMs()
     sweep(now)
@@ -79,7 +83,7 @@ function P.gate(player, name)
         if now < f.till then P.metrics.ignored = P.metrics.ignored + 1; return false end
         fails[who] = nil
     end
-    local rate = P.READ_NAMES[name] and P.RATE_READ or P.RATE
+    rate = type(rate) == "table" and rate or (P.READ_NAMES[name] and P.RATE_READ or P.RATE)
     local mine = buckets[who]
     if mine == nil then mine = {}; buckets[who] = mine end
     local b = mine[name]
@@ -110,6 +114,18 @@ function P.failed(player, name, e)
         f.till = now + P.IGNORE_MS
         print("[ALifePolicy] " .. who .. " sent " .. f.n .. " broken commands in a minute; ignoring them for " .. math.floor(P.IGNORE_MS / 1000) .. " s")
     end
+end
+-- one action per player per name every ms (audit H6 / L1: reputation, capture and deal buttons). MP server only.
+function P.cooldown(player, name, ms)
+    if not on(player) then return true end
+    local now = nowMs()
+    local who = keyOf(player)
+    local mine = cooldowns[who]
+    if mine == nil then mine = {}; cooldowns[who] = mine end
+    local last = mine[name]
+    if last ~= nil and now - last < (tonumber(ms) or 0) then P.metrics.limited = P.metrics.limited + 1; return false end
+    mine[name] = now
+    return true
 end
 function P.refused(player, name, why)
     P.metrics.refused = P.metrics.refused + 1
@@ -178,6 +194,46 @@ function P.mayCommand(player, uid, verb)
     end
     if settlerEntry(uid) ~= nil then return P.settlerMine(player, uid) end
     if P.NEAR_VERBS[tostring(verb)] then return P.near(player, uid, P.NEAR) end
+    return false
+end
+
+-- audit M2: does this player know this person (reads about them are scoped to people you know)? Yours or standing
+-- near you (mayCommand "talk"), or A-Life says you've met (a name you know or an opinion of you), or, for someone
+-- A-Life no longer has a record of, the people book's copy names you. A-Life's own per-person stores are shared by
+-- every player (audit H5), so this narrows who can read, it does not split one person's history per player.
+local function opinionKey(pa, player)
+    local k = nil
+    if type(pa) == "table" and fn(pa.NpcOpinion, "keyOf") then pcall(function() k = pa.NpcOpinion.keyOf(player) end) end
+    return k
+end
+local function speechKey(pa, player)
+    local k = nil
+    if type(pa) == "table" and fn(pa.Speech, "playerKey") then pcall(function() k = pa.Speech.playerKey(player) end) end
+    return k
+end
+function P.knows(player, uid)
+    if not on(player) then return true end
+    if uid == nil then return false end
+    uid = tostring(uid)
+    if P.mayCommand(player, uid, "talk") then return true end
+    local pa = ProjectALife
+    if type(pa) ~= "table" then return false end
+    local r = nil
+    if type(pa.ActorRegistry) == "table" and fn(pa.ActorRegistry, "read") then pcall(function() r = pa.ActorRegistry.read(uid) end) end
+    local okey, skey = opinionKey(pa, player), speechKey(pa, player)
+    if type(r) == "table" then
+        if skey ~= nil and fn(pa.Names, "knows") then local ok, yes = pcall(pa.Names.knows, r, skey); if ok and yes then return true end end
+        if okey ~= nil and fn(pa.NpcOpinion, "rowOf") then local ok, row = pcall(pa.NpcOpinion.rowOf, r, okey); if ok and row ~= nil then return true end end
+        return false
+    end
+    local m = M()
+    if not fn(m, "bucket") then return false end
+    local ok, book = pcall(m.bucket, "book")
+    local e = ok and type(book) == "table" and book[uid] or nil
+    if type(e) ~= "table" then return false end
+    for _, t in ipairs({ e.op, e.intro }) do
+        if type(t) == "table" and ((okey ~= nil and t[okey] ~= nil) or (skey ~= nil and t[skey] ~= nil)) then return true end
+    end
     return false
 end
 

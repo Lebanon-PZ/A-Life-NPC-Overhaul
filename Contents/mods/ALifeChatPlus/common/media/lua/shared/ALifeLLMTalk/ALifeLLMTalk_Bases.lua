@@ -1886,6 +1886,13 @@ if type(ALifeRemote) == "table" then
         return out
     end, {})
     ALifeRemote.expose("nbMark", 1, 2)
+    -- audit M2 (MP server only): "mark on map" only for a place the Places window lists (one your camp knows)
+    if type(ALifePolicy) == "table" and fn(ALifePolicy, "guardCall") then
+        ALifePolicy.guardCall("nbMark", "known place", function(player, args)
+            local b = M.nbOf(args[1])
+            return type(b) == "table" and (b.known ~= nil or M.nbShowAll == true)
+        end)
+    end
 end
 if type(M.playerWordHooks) == "table" then table.insert(M.playerWordHooks, M.nbOnWords) end
 local function sayStock(p)

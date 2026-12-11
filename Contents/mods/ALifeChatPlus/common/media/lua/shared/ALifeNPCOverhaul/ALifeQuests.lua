@@ -1571,8 +1571,22 @@ function K.storyReply(player, uids)
     end
     ALifeCmd.reply(player, "storyGoals", { goals = out })
 end
+K.STORY_NEAR = { set = 100, relapse = 150, warn = 60 } -- audit L1: tiles, MP server only
 if type(ALifeCmd) == "table" and type(ALifeCmd.onServer) == "function" then
     ALifeCmd.onServer("storyGoal", function(player, args)
+        if type(args) ~= "table" then return nil end
+        -- audit L1 (MP server only): the acts a client sees with its own eyes need the person to be near that player
+        -- (a story starts for someone around you, a relapse is a drink you saw, a warning is said to someone).
+        -- clean / gone / lead / stall stay as they are: the server checks their facts itself.
+        if ALifeSide.mpServer() and type(ALifePolicy) == "table" then
+            local act = tostring(args.act or "")
+            local reach = K.STORY_NEAR[act]
+            local who = act == "warn" and args.to or args.uid
+            if reach ~= nil then
+                if act == "set" then reach = math.max(reach, num(K.setting("questStoryReach"), 60) + 40) end
+                if who == nil or not ALifePolicy.near(player, who, reach) then return "far" end
+            end
+        end
         local _, why = K.storyAct(args, player)
         K.storyReply(player, { args.uid })
         return why

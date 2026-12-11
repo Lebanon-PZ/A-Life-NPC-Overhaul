@@ -353,7 +353,7 @@ function G.at(x, y, z)
     return nil
 end
 local function transmit()
-    if type(ModData) == "table" and fn(ModData, "transmit") and ALifeSide.server() then pcall(ModData.transmit, G.MODDATA) end
+    ALifeSide.transmitSoon(G.MODDATA) -- audit M6: once per tick at most
 end
 G.transmit = transmit
 local function playerKey(p)

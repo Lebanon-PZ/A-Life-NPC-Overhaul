@@ -214,6 +214,12 @@ function R.read(player, a)
             j = j + 1
         end
     end
+    -- audit M2: a declared check (ALifePolicy.guardRead) can refuse a read for this sender: the window gets an empty
+    -- answer (MP server only)
+    if type(ALifePolicy) == "table" and type(ALifePolicy.readOk) == "function" and not ALifePolicy.readOk(player, a.fn, args) then
+        R.metrics.refused = R.metrics.refused + 1
+        return ALifeCmd.reply(player, "mreadR", { key = string.sub(a.key, 1, 280) })
+    end
     local ok, packed = ALifeSide.with(player, function() local r1, r2, r3, r4 = f(unpack(args, 1, spec.n + 1)); return { v1 = r1, v2 = r2, v3 = r3, v4 = r4 } end)
     if not ok then print("[ALifeRemote] read " .. a.fn .. " failed: " .. tostring(packed)); packed = {} end
     packed.key = string.sub(a.key, 1, 280)
@@ -290,17 +296,48 @@ local function copyOf(v, depth)
     return out
 end
 R.copyOf = function(v) return copyOf(v, 1) end
+-- audit M2: a share whose copy is exactly what was sent last time is not sent again, unless someone joined since
+-- (a client that joins late gets every share on the next push). Data-only tables (copyOf output).
+local function sameData(a, b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    for k, x in pairs(a) do if not sameData(x, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+R.sameData = sameData
+R.sharePlayers, R.sharePlayersNext = R.sharePlayers or {}, R.sharePlayersNext or {}
+local function someoneJoined(online)
+    local was, now = R.sharePlayers, R.sharePlayersNext
+    for k in pairs(now) do now[k] = nil end
+    local joined = false
+    for _, p in ipairs(online) do
+        local k = ALifeSide.keyOf(p)
+        if k ~= nil then
+            k = tostring(k)
+            now[k] = true
+            if not was[k] then joined = true end
+        end
+    end
+    R.sharePlayers, R.sharePlayersNext = now, was
+    return joined
+end
 function R.pushShares(now, force)
     if not ALifeSide.mpServer() or type(ModData) ~= "table" or type(ModData.transmit) ~= "function" then return 0 end
-    if #ALifeSide.online() == 0 then return 0 end
+    local online = ALifeSide.online()
+    if #online == 0 then return 0 end
+    if someoneJoined(online) then force = true end
     now = now or nowMs()
     local n = 0
     for key, s in pairs(R.shares) do
         if force or (s.dirty and now - s.at >= 1000) or now - s.at >= s.every then
             s.at, s.dirty = now, false
             local ok, data = pcall(s.build)
-            if ok and type(data) == "table" then
-                local copy = copyOf(data, 1) or {}
+            local copy = ok and type(data) == "table" and (copyOf(data, 1) or {}) or nil
+            if copy ~= nil and not force and s.last ~= nil and sameData(copy, s.last) then
+                R.metrics.sameSkipped = (R.metrics.sameSkipped or 0) + 1
+            elseif copy ~= nil then
+                s.last = copy
                 if pcall(ModData.add, key, copy) then
                     pcall(ModData.transmit, key)
                     if type(ModData.remove) == "function" then pcall(ModData.remove, key) end

@@ -63,7 +63,7 @@ function D.store()
     d.by = type(d.by) == "table" and d.by or {}
     return d
 end
-local function transmit() if type(ModData) == "table" and fn(ModData, "transmit") and ALifeSide.server() then pcall(ModData.transmit, D.MODDATA) end end
+local function transmit() ALifeSide.transmitSoon(D.MODDATA) end -- audit M6: once per tick at most
 function D.rowOf(baseId)
     local d = D.store()
     local r = d.by[tostring(baseId)]

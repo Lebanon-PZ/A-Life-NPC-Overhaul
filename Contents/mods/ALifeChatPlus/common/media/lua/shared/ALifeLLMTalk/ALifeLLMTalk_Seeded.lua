@@ -860,13 +860,17 @@ function M.sbTick(now)
     M.sbStats.ms = M.sbStats.ms + dt
     if dt > M.sbStats.maxMs then M.sbStats.maxMs = dt end
 end
+local function perfDec(x, places)
+    if type(ALifeFmtDec) == "function" then return ALifeFmtDec(x, places) end
+    return tostring(math.floor((tonumber(x) or 0) + 0.5))
+end
 function M.sbPerf()
     local s = M.sbStats
     return string.format("seeded %d active (%d made), passes %d, queries %d, rooms %d, homed squads %d groups %d, spawned %d, tasks %d (returns %d, snaps %d), "
-        .. "approach blocked %d, render tagged %d, crew saves %d, materialized %d (boards %d, stash %d), deaths %d, released %d, avg %.3f ms, max %.1f ms",
+        .. "approach blocked %d, render tagged %d, crew saves %d, materialized %d (boards %d, stash %d), deaths %d, released %d, avg %s ms, max %s ms", -- audit L4: no %.Nf (Kahlua throws)
         M.sbSeededActive(), M.sbStore().made, s.seedPasses, s.queries, s.rooms, s.homedSquads, s.homedGroups, s.spawned, s.tasks, s.returns, s.snaps,
         s.approachBlocked, s.renderTagged, s.crewAliveSaves, s.materialized, s.boarded, s.stashed, s.deaths, s.released,
-        s.ticks > 0 and s.ms / s.ticks or 0, s.maxMs)
+        perfDec(s.ticks > 0 and s.ms / s.ticks or 0, 3), perfDec(s.maxMs, 1))
 end
 pcall(M.sbInstall)
 return M

@@ -144,6 +144,7 @@ function SD.cook(ctx)
     elseif M and fn(M, "cpSetRole") then local okc, _, t = pcall(M.cpSetRole, best, "cook", ctx.player); ok, took = okc, okc and t ~= false end
     if not (ok and took) then return K.first(best) .. " won't cook, and the food's turning." end
     SD.stats.cooks = SD.stats.cooks + 1
+    pcall(ST.gave, best, "cook")
     return "Food was turning, so " .. K.first(best) .. " cooks now."
 end
 ST.addProject({ id = "compost", label = "A compost bin", setting = "stewardFood", cue = "food",

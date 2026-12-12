@@ -63,7 +63,7 @@ ST.set, ST.num = set, num
 ----------------------------------------------------------------------------------------------------------------
 function ST.data()
     local d = K.bucket("steward")
-    for _, k in ipairs({ "tiles", "ledger", "said", "missed", "report", "marks", "dont", "private", "plans", "asked", "cool" }) do
+    for _, k in ipairs({ "tiles", "ledger", "said", "missed", "report", "marks", "dont", "private", "plans", "asked", "cool", "given" }) do
         if type(d[k]) ~= "table" then d[k] = {} end
     end
     return d
@@ -97,6 +97,19 @@ function ST.addRole()
     return true
 end
 pcall(ST.addRole)
+
+-- jobs the Steward handed out (uid -> { job, day }): the camp brain leaves these people on them for GIVEN_DAYS days.
+-- Writes happen world side (the Steward's hand-outs run there). Pruned in the daily pass.
+ST.GIVEN_DAYS = 2
+function ST.gave(uid, job)
+    if uid == nil or type(job) ~= "string" then return end
+    ST.data().given[tostring(uid)] = { job = job, day = K.day() }
+end
+-- true while uid still does the job the Steward gave them, within GIVEN_DAYS (a table read per call)
+function ST.keepsGiven(uid, cur)
+    local row = ST.data().given[tostring(uid)]
+    return type(row) == "table" and row.job == cur and (K.day() - (tonumber(row.day) or -99)) <= ST.GIVEN_DAYS
+end
 
 -- the Steward now (uid) or nil: whoever at camp holds the role
 function ST.people(player)
@@ -667,6 +680,7 @@ function ST.hourly(player, h)
         pcall(ST.sendReport, player)
         d.poke = nil
         -- old asks
+        for k, row in pairs(d.given) do if type(row) ~= "table" or (day - (tonumber(row.day) or -99)) > ST.GIVEN_DAYS then d.given[k] = nil end end
         for k in pairs(d.asked) do local dd = tonumber(string.match(k, ":(%d+)$")); if dd and dd < day - 1 then d.asked[k] = nil end end
     elseif d.poke ~= nil then
         local why = d.poke

@@ -156,7 +156,7 @@ function BR.planStep(b, sit, h, bids, far)
         if k and k.c >= BR.num("knowActConf") / 100 and h - (tonumber(k.h) or -1e9) < 48 then return nextStep() end
         if not BR.flag("scouts") then return nextStep() end
         if days >= 6 then return BR.planAbort(b, "gone", h) end
-        bids[#bids + 1] = { job = "scout", n = 1, value = 4, tool = "scoutRun", target = { to = plan.target }, key = "planScout" }
+        bids[#bids + 1] = { job = "scout", n = 1, value = 4, tool = "scoutRun", target = { to = plan.target, planId = plan.id }, key = "planScout" }
     elseif act == "wait" then
         -- the quiet before: their own traders stay home (no runs out), and they wait for the target's runs to be out
         if step.quiet then s.orders = s.orders or {}; s.orders.noTrade = true end
@@ -171,10 +171,17 @@ function BR.planStep(b, sit, h, bids, far)
         s.want = { "ammo" }
     elseif act == "envoy" then
         if plan.runId == nil and not plan.radioed then
+            local n0 = #bids
             local ok = fn(BR, "envoyBid") and BR.envoyBid(b, bids, plan.target, step.goal, 4)
             -- the radio answers at once (no run): straight to the answer step
             if ok == true and type(s.answers) == "table" and s.answers[plan.target] then plan.radioed = true; return nextStep() end
-            for _, x in ipairs(bids) do if x.tool == "envoy" then x.onStart = function() plan.envoyOut = true end end end
+            for i = n0 + 1, #bids do -- only the bid just made is the plan's envoy
+                local x = bids[i]
+                if x.tool == "envoy" then
+                    x.onStart = function() plan.envoyOut = true end
+                    if type(x.target) == "table" then x.target.planId = plan.id end
+                end
+            end
         end
         if plan.runId ~= nil or plan.envoyOut then return nextStep() end
         if days >= 4 then return BR.planAbort(b, "gone", h) end

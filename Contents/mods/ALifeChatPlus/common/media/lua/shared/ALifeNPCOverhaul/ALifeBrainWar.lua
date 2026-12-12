@@ -156,18 +156,20 @@ end
 ----------------------------------------------------------------------------------------------------------------
 -- tools
 ----------------------------------------------------------------------------------------------------------------
-local function planIdOf(b) local p = type(b.brain) == "table" and b.brain.plan or nil; return type(p) == "table" and p.id or nil end
+-- only a run the Plans module itself bid for carries its plan's id (Plans / the war manager put planId on the bid's target);
+-- any other scout, envoy or war party launched while a plan is open is not the plan's
+local function planIdOf(target) return type(target) == "table" and target.planId or nil end
 BR.tool({ id = "scoutRun", job = "scout", minPeople = 1, maxPeople = 1,
     start = function(b, people, target)
         if type(target) ~= "table" or target.to == nil then return false end
-        local run = BR.launch(b, "scout", target.to, people, hours(), { planId = planIdOf(b) })
+        local run = BR.launch(b, "scout", target.to, people, hours(), { planId = planIdOf(target) })
         if run then BR.stats.scouts = BR.stats.scouts + 1; BR.of(b).scoutH = hours(); BR.event(b, "Sent someone to have a look at " .. placeName(target.to), "brain") end
         return run ~= nil
     end })
 BR.tool({ id = "envoy", job = "scout", minPeople = 1, maxPeople = 2,
     start = function(b, people, target)
         if type(target) ~= "table" or target.to == nil then return false end
-        local run = BR.launch(b, "envoy", target.to, people, hours(), { goal = target.goal, planId = planIdOf(b) })
+        local run = BR.launch(b, "envoy", target.to, people, hours(), { goal = target.goal, planId = planIdOf(target) })
         if run then BR.stats.envoys = BR.stats.envoys + 1; BR.event(b, "Sent word to " .. placeName(target.to) .. " in person", "brain") end
         return run ~= nil
     end })
@@ -175,7 +177,7 @@ BR.tool({ id = "warParty", job = "war", minPeople = 2, maxPeople = 12,
     owned = function() return BR.flag("warParties") end,
     start = function(b, people, target)
         if type(target) ~= "table" or target.to == nil or not BR.flag("warParties") then return false end
-        local run = BR.launch(b, "war", target.to, people, hours(), { goal = target.goal or "raid", planId = planIdOf(b) })
+        local run = BR.launch(b, "war", target.to, people, hours(), { goal = target.goal or "raid", planId = planIdOf(target) })
         if run then
             BR.stats.parties = BR.stats.parties + 1
             local words = { raid = "Armed, they set out to raid ", assault = "They set out to break ", siege = "They marched out to lay siege to " }

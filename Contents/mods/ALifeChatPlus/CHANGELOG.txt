@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- A scout, envoy or war party that isn't part of a group's plan no longer counts as the plan's, so its losses can't call the plan off.
 - Groups' fight and work behaviour now hooks in even when the game finishes loading A-Life late, including on a dedicated server.
 - Multiplayer: only the people who manage a camp can finish its camp vote, put its laws to a vote or name its lieutenants.
 - Multiplayer: only real server admins can open the admin panel and change server settings; moderators and GMs no longer can.

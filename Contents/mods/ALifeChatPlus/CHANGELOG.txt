@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- In multiplayer, only camp leaders can give map orders or remove other people's pins, and trading map news needs you standing next to the trader.
 - Map marks from NPC news no longer vanish when the map fails to draw them; they try again.
 - If the game ever lacks one of the item tags the Steward uses to spot saws, hammers, shovels, axes, firewood or siphon hoses, the log now says so once instead of filling with errors.
 - The server log now says whether the Steward's farming found the game's farming system and ground check, so a server where nobody ever plants a plot is easier to diagnose.

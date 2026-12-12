@@ -499,6 +499,85 @@ local function runXY(run, h)
     return (tonumber(run.x0) or 0) + ((tonumber(run.x1) or 0) - (tonumber(run.x0) or 0)) * f, (tonumber(run.y0) or 0) + ((tonumber(run.y1) or 0) - (tonumber(run.y0) or 0)) * f
 end
 local function placeName(id) if id == "you" then return "your place" end return nameOf(id) end
+-- One warning letter per war run per player, never two (Stage 9 item 3). The brain's own "word on the radio" letter is
+-- skipped whenever this one is on (BR.runHalfway asks WL.threatOn first). The fact remembers who got it: fact.lettered[key].
+WL.THREAT_PER_HOUR = 2   -- most threat letters one player gets in a game hour; more runs go on the map only
+function WL.threatOn() return WL.on() and flag("wlThreatLetter") end
+local function dirWord(dx, dy)
+    local ax, ay = math.abs(dx), math.abs(dy)
+    if ax < 1 and ay < 1 then return nil end
+    local ns = dy > 0 and "south" or "north"   -- y grows to the south
+    local ew = dx > 0 and "east" or "west"
+    if ay < ax * 0.4 then return ew end
+    if ax < ay * 0.4 then return ns end
+    return ns .. "-" .. ew
+end
+local function whenWord(left)
+    if left <= 4 then return "within a few hours" end
+    if left <= 12 then return "by tonight" end
+    if left <= 36 then return "by tomorrow" end
+    return "in a day or two"
+end
+local function threatText(run, h, fx, fy)
+    local text = "Word on the radio: armed people from " .. placeName(run.from) .. " are heading your way"
+    local B = BRx()
+    local cx, cy = nil, nil
+    if B and fn(B, "youXY") then local ok, a, b = pcall(B.youXY); if ok then cx, cy = tonumber(a), tonumber(b) end end
+    if cx and tonumber(run.x0) and tonumber(run.y0) then
+        local dw = dirWord(run.x0 - cx, run.y0 - cy)
+        if dw then text = text .. " from the " .. dw end
+    end
+    text = text .. ". They should be here " .. whenWord(math.max(0, (tonumber(run.arrive) or h) - h)) .. ". It's marked on your map."
+    return text
+end
+-- send the warning for this war run to every camp player who hasn't had it. Returns how many got a letter now,
+-- or nil when this isn't ours to send (setting off, nobody to tell, or the brain already wrote its own letter).
+function WL.threatLetter(run, h)
+    if not WL.threatOn() or type(run) ~= "table" or run.id == nil then return nil end
+    if run.kind ~= "war" or run.target ~= "you" or run.state ~= "out" or run.brainLettered then return nil end
+    h = h or hours()
+    local players = campPlayers()
+    if #players == 0 then return nil end
+    local d = WL.store()
+    local fid = "threat:" .. tostring(run.id)
+    local f = d.facts[fid]
+    if f == nil then
+        local x, y = runXY(run, h)
+        f = WL.add({ id = fid, k = "threat", g = run.from, x = x, y = y, t = "Armed people from " .. placeName(run.from) .. " heading your way", h = h, src = "radio" })
+        if f == nil then return nil end
+        f.lettered = {}
+    end
+    if type(f.lettered) ~= "table" then -- a fact from before letters were remembered: it counts as sent to everyone now in the camp
+        f.lettered = {}
+        for _, p in ipairs(players) do f.lettered[WL.keyOf(p)] = true end
+        return 0
+    end
+    d.thr = type(d.thr) == "table" and d.thr or {}
+    local hr = math.floor(h)
+    local sent, held = 0, 0
+    for _, p in ipairs(players) do
+        local key = WL.keyOf(p)
+        if f.lettered[key] == nil then
+            local t = d.thr[key]
+            if type(t) ~= "table" or t.hr ~= hr then t = { hr = hr, n = 0, more = t and t.more or nil }; d.thr[key] = t end
+            if t.n >= WL.THREAT_PER_HOUR then
+                f.lettered[key] = "map" -- on the map only; the next letter says there are more
+                t.more = true
+                held = held + 1
+            else
+                local text = threatText(run, h)
+                if t.more then text = text .. " And more are marked on your map."; t.more = nil end
+                letter(p, text, true)
+                t.n = t.n + 1
+                f.lettered[key] = true
+                sent = sent + 1
+            end
+        end
+    end
+    if sent > 0 then print(TAG .. " threat letter run=" .. tostring(run.id) .. " sent to " .. sent .. " players") end
+    if held > 0 then print(TAG .. " threat letter run=" .. tostring(run.id) .. " held back for " .. held .. " players (hourly cap), on the map only") end
+    return sent
+end
 function WL.fromRuns(h)
     local T = ALifeTrade
     local runs = (T and fn(T, "store")) and T.store().runs or {}
@@ -511,10 +590,14 @@ function WL.fromRuns(h)
             if run.kind == "war" and run.target == "you" and run.seenHalf and run.state == "out" then
                 local fid = "threat:" .. tostring(run.id)
                 live[fid] = true
-                local _, news = WL.add({ id = fid, k = "threat", g = run.from, x = x, y = y, t = "Armed people from " .. placeName(run.from) .. " heading your way", h = h, src = "radio" })
+                local existed = d.facts[fid] ~= nil
+                local o, news = WL.add({ id = fid, k = "threat", g = run.from, x = x, y = y, t = "Armed people from " .. placeName(run.from) .. " heading your way", h = h, src = "radio" })
+                if o ~= nil and not existed then o.lettered = {} end -- made now: nobody has been written to yet
                 if news and flag("wlThreatLetter") then
                     for _, p in ipairs(campPlayers()) do WL.sync(p, "walkie") end -- the radio told everyone
                 end
+                -- the catch-up: a loaded save, or someone who joined the camp after halfway (one look per live war run)
+                if flag("wlThreatLetter") then pcall(WL.threatLetter, run, h) end
             elseif run.from ~= "you" and flag("wlOpportunities") and (run.kind == "swap" or run.kind == "trade" or run.kind == "market" or run.kind == nil) then
                 local seen = false
                 for _, p in ipairs(campPlayers()) do local px, py = pxy(p); if px and d2(px, py, x, y) <= 120 * 120 then seen = true end end
@@ -537,6 +620,15 @@ function WL.fromRuns(h)
             local run = runs[string.sub(id, 8)]
             local why = "no longer true: they turned back"
             if type(run) == "table" and (run.state == "siege" or run.state == "wait") then why = "no longer true: they reached your place" end
+            -- turned back (not arrived): one all-clear, only to the players who got the warning. Arrival sends nothing new.
+            if type(run) == "table" and run.state == "home" and type(f.lettered) == "table" and not f.cleared and WL.threatOn() then
+                f.cleared = true
+                local n = 0
+                for _, p in ipairs(campPlayers()) do
+                    if f.lettered[WL.keyOf(p)] == true then letter(p, "The people from " .. placeName(run.from) .. " turned back.", false); n = n + 1 end
+                end
+                if n > 0 then print(TAG .. " threat all-clear run=" .. tostring(run.id) .. " sent to " .. n .. " players") end
+            end
             WL.gone(id, why)
         end
     end

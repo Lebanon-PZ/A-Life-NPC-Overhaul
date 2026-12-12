@@ -647,10 +647,29 @@ end
 ----------------------------------------------------------------------------------------------------------------
 function P.isAdmin(player)
     if player == nil then return false end
-    local ok, yes = pcall(function() return player:getRole():hasAdminPower() end)
-    if ok and yes == true then return true end
+    -- one admin rule for the whole pack when the overhaul is loaded (looked up at call time: this file loads first)
+    if type(ALifeSide) == "table" and type(ALifeSide.isAdmin) == "function" then
+        local okA, yesA = pcall(ALifeSide.isAdmin, player)
+        if okA then return yesA == true end
+    end
+    -- standalone: only the access level "admin" counts, as in Jeem and A-Life; the role answers only if the level can't be read
     local ok2, lvl = pcall(function() return player:getAccessLevel() end)
-    return ok2 and type(lvl) == "string" and lvl ~= "" and string.lower(lvl) ~= "none"
+    if ok2 and type(lvl) == "string" then return string.lower(lvl) == "admin" end
+    local ok, yes = pcall(function() return player:getRole():hasAdminPower() end)
+    return ok and yes == true
+end
+-- one report file write per admin per 30 s (the report command writes a file each time)
+P.REPORT_COOLDOWN_MS = 30000
+P.reportAt = {}
+local function reportAllowed(player)
+    local key = nil
+    pcall(function() key = player:getUsername() end)
+    key = tostring(key or "?")
+    local now = type(getTimestampMs) == "function" and getTimestampMs() or (os.time() * 1000)
+    local last = P.reportAt[key]
+    if last ~= nil and now >= last and now - last < P.REPORT_COOLDOWN_MS then return false end
+    P.reportAt[key] = now
+    return true
 end
 P.SETTINGS = { hitchMs = { 20, 2000 }, reportMs = { 50, 5000 }, stormCalls = { 10, 100000 } }
 function P.applySettings(args)
@@ -663,7 +682,7 @@ function P.onClientCommand(module, command, player, args)
     if not P.isAdmin(player) then pcall(sendServerCommand, player, P.MOD, "denied", {}); return end
     P.applySettings(args)
     if command == "reset" then P.reset() elseif command == "pause" then P.paused = not P.paused
-    elseif command == "report" then P.writeReport() end
+    elseif command == "report" then if reportAllowed(player) then P.writeReport() end end
     local lines = P.encode(P.snapshot(14, 6))
     local t = {}
     for i, l in ipairs(lines) do t[i] = l end

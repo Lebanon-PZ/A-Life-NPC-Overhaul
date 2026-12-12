@@ -475,22 +475,22 @@ function S.byKey(key)
     for _, p in ipairs(S.online()) do if S.keyOf(p) == tostring(key) then return p end end
     return nil
 end
--- single player: you're the host. MP: admin power (vanilla B42 getRole():hasAdminPower(); 42.21 server side
--- unverified, guarded). Audit H1: when the role answers, its answer is final (a "no" used to fall through to the
--- access level and accept any non-empty name). Only when there is no role to ask is the access level used, and then
--- only the names in S.ADMIN_LEVELS count.
-S.ADMIN_LEVELS = S.ADMIN_LEVELS or { admin = true, moderator = true, overseer = true, gm = true }
+-- single player: you're the host. MP: only the access level "admin" counts (same as Jeem and A-Life; moderators,
+-- overseers and GMs do not). The access level is asked first; only when it can't be read is the role asked
+-- (vanilla B42 getRole():hasAdminPower(); 42.21 server side unverified, guarded).
+S.ADMIN_LEVELS = { admin = true }
 function S.isAdmin(player)
     if S.sp() then return true end
     if player == nil then return false end
+    local ok2, lvl = pcall(function() return player:getAccessLevel() end)
+    if ok2 and type(lvl) == "string" then return S.ADMIN_LEVELS[string.lower(lvl)] == true end
     local role = nil
     local okR = pcall(function() role = player:getRole() end)
     if okR and role ~= nil then
         local ok, yes = pcall(function() return role:hasAdminPower() end)
         if ok then return yes == true end
     end
-    local ok2, lvl = pcall(function() return player:getAccessLevel() end)
-    return ok2 and type(lvl) == "string" and S.ADMIN_LEVELS[string.lower(lvl)] == true
+    return false
 end
 print("[ALifeSide] ready " .. S.VERSION .. ": world logic " .. (S.world() and "here" or "on the server") .. ", UI " .. (S.ui() and "here" or "none") .. ", one side switch per file (ALifeSide.hooks)")
 return S

@@ -29,7 +29,7 @@ U.WORDS = {
 }
 function U.result(passed, law, value, t)
     if passed == nil then
-        letter(({ off = "Votes are off (Settings).", nobase = "You need a base with people in it first.", nobody = "Nobody's here to vote.", law = "Vote on what?" })[tostring(t)] or "No vote.")
+        letter(({ off = "Votes are off (Settings).", nobase = "You need a base with people in it first.", nobody = "Nobody's here to vote.", law = "Vote on what?", notyours = "This isn't your camp to put to a vote." })[tostring(t)] or "No vote.")
         return
     end
     local what = D.lawWords(law, value)

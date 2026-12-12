@@ -97,12 +97,16 @@ function L.baseOf(r)
     return ok and type(b) == "table" and b or nil
 end
 -- the one in charge now: the 1st, else the 2nd (alive, living at a base, home)
-function L.inCharge(row)
+-- key (optional, the row's owner): a lieutenant whose base the owner no longer manages is skipped. Checked only when the
+-- owner is online (the manage check needs the player); an offline owner can't be checked and keeps their lieutenants.
+function L.inCharge(row, key)
+    local owner = nil
+    if key ~= nil and not ALifeSide.sp() then owner = L.online(key) end
     for i, uid in ipairs(row.lts) do
         local r = rec(uid)
         if r ~= nil and r.lifecycle ~= "dead" and mem(r).jimmyMission == nil then
             local b = L.baseOf(r)
-            if b ~= nil then return r, b, i end
+            if b ~= nil and (owner == nil or (fn(ALifeCampVote, "canManage") and ALifeCampVote.canManage(owner, b))) then return r, b, i end
         end
     end
     return nil
@@ -231,7 +235,7 @@ function L.tick()
     local s, now, n = L.store(), L.hours(), 0
     for key, row in pairs(s.by) do
         if type(row) == "table" and type(row.lts) == "table" and #row.lts > 0 then
-            local r, base = L.inCharge(row)
+            local r, base = L.inCharge(row, key)
             if r ~= nil then
                 local here = nil
                 if not row.heir then here = L.near(key, base) end -- 0.9.2: an heir (you died) runs it even with the new you there
@@ -269,6 +273,16 @@ if type(ALifeCmd) == "table" and fn(ALifeCmd, "onServer") then
         if key == nil then return "key" end
         local uids = {}
         for u in string.gmatch(args.uids, "[^,]+") do uids[#uids + 1] = u end
+        -- multiplayer: keep only people living at a base this player manages (nothing changes if none are left)
+        if not ALifeSide.sp() and #uids > 0 then
+            local kept = {}
+            for _, u in ipairs(uids) do
+                local b = L.baseOf(rec(u))
+                if b ~= nil and fn(ALifeCampVote, "canManage") and ALifeCampVote.canManage(player, b) then kept[#kept + 1] = u end
+            end
+            if #kept == 0 then return "notyours" end
+            uids = kept
+        end
         local before = L.rowOf(tostring(key)).lts[1]
         local now = L.setLts(tostring(key), uids)
         -- 0.8.8: a new 1st (named, or a 2nd moving up) goes past the camp (ALifeCampVote "lead"); the same 1st again doesn't

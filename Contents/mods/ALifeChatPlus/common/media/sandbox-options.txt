@@ -630,6 +630,16 @@ option ALifeChatPlus.NpcBaseRate
 	translation = ALifeChatPlus_NpcBaseRate,
 }
 
+option ALifeChatPlus.NpcBasesMax
+{
+	type = integer,
+	min = 1,
+	max = 20,
+	default = 6,
+	page = ALifeChatPlus_Factions,
+	translation = ALifeChatPlus_NpcBasesMax,
+}
+
 option ALifeChatPlus.SettleLog
 {
 	type = boolean,

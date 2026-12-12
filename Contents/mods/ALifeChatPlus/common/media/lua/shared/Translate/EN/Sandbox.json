@@ -165,6 +165,8 @@
   "Sandbox_ALifeChatPlus_NpcBases": "NPC bases",
   "Sandbox_ALifeChatPlus_NpcBases_tooltip": "Groups settle into real houses.",
   "Sandbox_ALifeChatPlus_NpcBaseRate": "NPC bases: how often (percent)",
+  "Sandbox_ALifeChatPlus_NpcBasesMax": "NPC bases: most at once",
+  "Sandbox_ALifeChatPlus_NpcBasesMax_tooltip": "How many NPC bases can exist at the same time (outposts do not count). Only sets the starting value for a new world; change it later in the Settings window.",
   "Sandbox_ALifeChatPlus_NpcBaseRate_tooltip": "How often NPC groups set up new bases. 100 = normal. Lower: 0 = no new bases. Higher: 300 = three times as many.",
   "Sandbox_ALifeChatPlus_SettleLog": "Settlement log (console.txt)",
   "Sandbox_ALifeChatPlus_SettleLog_tooltip": "Writes [ALifeSettle] lines to console.txt saying why groups do or don't settle into bases, take people in or send outposts, and a short report on every base once a game day. Changes nothing in play. Turn it off when you're done testing.",

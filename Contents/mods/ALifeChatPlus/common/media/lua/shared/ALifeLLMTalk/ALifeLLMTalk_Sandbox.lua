@@ -88,6 +88,7 @@ M.sandboxMap = {
     { k = "WarMap", set = "warMap" }, -- 0.7.0
     { k = "AirportFlights", set = "airportFlights" }, { k = "AirportAbductions", set = "airportAbductions" }, -- 0.6.12
     { k = "NpcBaseRate", set = "npcBaseRate" },
+    { k = "NpcBasesMax", set = "npcBasesMax" }, -- settlement Fix 3 (1-20, default 6; in-game choice kept in d.over)
     { k = "SettleLog", set = "settleLog" }, -- settlement Fix 1: [ALifeSettle] lines in console.txt
     { k = "SettleOwnNatural", set = "settleOwnNatural" }, -- settlement Fix 2: our own natural mark
     { k = "NpcBuild", set = "npcBuild" },

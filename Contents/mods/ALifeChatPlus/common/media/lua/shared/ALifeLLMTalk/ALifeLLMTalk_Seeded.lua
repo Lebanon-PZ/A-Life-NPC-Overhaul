@@ -718,7 +718,7 @@ function M.sbSeedTick(h)
     if not M.sbOn() or not M.nbHavensOn() then return 0 end
     local want = M.sbCount()
     if want <= 0 or M.sbSeededActive() >= want then return 0 end
-    if #M.nbActive() >= M.nbCap() then M.sbStats.refused = M.sbStats.refused + 1; return 0 end
+    if M.nbCapCount() >= M.nbCap() then M.sbStats.refused = M.sbStats.refused + 1; return 0 end
     local s = M.sbStore()
     -- the first set comes at world start / first load; after that one at a time, a day apart (more allowed, or one fell)
     if s.initDone and h - (tonumber(s.lastH) or -1e9) < M.sbCfg.regapH then return 0 end

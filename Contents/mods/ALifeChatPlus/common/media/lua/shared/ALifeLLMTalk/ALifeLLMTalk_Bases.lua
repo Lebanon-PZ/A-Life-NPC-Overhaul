@@ -91,6 +91,7 @@ local function nearestTo(x, y) if mpServer() and x ~= nil then return ALifeSide.
 
 setting("npcBases", true)       -- master switch
 setting("npcBasesMax", 6)       -- most NPC bases at once (A-Life's own activitiesMaxBases cap still applies)
+setting("settleOutpostsCount", false) -- Fix 3: outposts count toward the base cap (off: they do not)
 setting("npcBaseRate", 100)     -- founding rate, percent (0 = nobody founds new ones; existing bases still live)
 setting("npcBaseDanger", true)  -- attacks / overruns (with final deaths) happen to bases while you're away
 setting("keepPlayerBarricades", true) -- pre-1.0: residents leave barricades NPCs didn't build (ALifeKeepBarricades)
@@ -107,7 +108,7 @@ setting("nomads", true)        -- 0.6.5: starving groups on stripped land move o
 
 M.nbCfg = {
     tickMs = 5000, simMs = 60000, foundMs = 120000, perPass = 3,
-    probeRadii = { 8, 16, 26, 38, 50 }, probeAngles = 8, minArea = 20, maxArea = 600, scoreCache = 300, scoreTtlH = 24,
+    probeRadii = { 8, 16, 26, 38, 50 }, probeRadiiFar = { 70, 100, 140 }, siteRetryH = 6, probeAngles = 8, minArea = 20, maxArea = 600, scoreCache = 300, scoreTtlH = 24,
     minAgeH = 12, settleNeed = 45, campWork = 30, fortWork = 100, workPerCrewH = 0.35, careWork = 6,
     maxStepH = 24, maxCatchH = 72, homeTiles = 40, farTiles = 150, nearTiles = 120, visitPad = 4,
     foodStartDays = 3, foodCapDays = 20, -- foodStartDays: unused since 0.6.0 (a base starts with what its people carry)
@@ -384,6 +385,7 @@ function M.nbStore()
     local b = bucket("npcBases")
     b.byId = type(b.byId) == "table" and b.byId or {}
     b.tried = type(b.tried) == "table" and b.tried or {}
+    b.siteTry = type(b.siteTry) == "table" and b.siteTry or {}
     b.seen = type(b.seen) == "table" and b.seen or {}
     b.names = type(b.names) == "table" and b.names or {}
     return b
@@ -404,6 +406,16 @@ function M.nbCap()
         if ok and tonumber(a) then cap = math.min(cap, tonumber(a)) end
     end
     return math.max(0, math.floor(cap))
+end
+-- Fix 3: bases that count toward the cap. Outposts hang off a main base and don't, unless settleOutpostsCount is on.
+-- Runs once per founding pass (120 real s) and once per seeded check; walks the active list (about 20 at most).
+function M.nbCapCount()
+    local n, out = 0, 0
+    local count = M.settings.settleOutpostsCount == true
+    for _, b in ipairs(M.nbActive()) do
+        if b.outpostOf ~= nil and not count then out = out + 1 else n = n + 1 end
+    end
+    return n, out
 end
 local function addEvent(b, text, kind)
     b.events = type(b.events) == "table" and b.events or {}
@@ -557,11 +569,11 @@ local function defRooms(def)
     return out
 end
 M.nbDefRooms = defRooms -- 0.6.5 (outposts)
-function M.nbCandidates(origin)
+function M.nbCandidates(origin, radii)
     local seen, list = {}, {}
     local ox, oy = tonumber(origin.x), tonumber(origin.y)
     if ox == nil then return list end
-    for _, r in ipairs(M.nbCfg.probeRadii) do
+    for _, r in ipairs(radii or M.nbCfg.probeRadii) do
         for a = 0, M.nbCfg.probeAngles - 1 do
             local ang = a * 2 * math.pi / M.nbCfg.probeAngles
             local x, y = math.floor(ox + math.cos(ang) * r), math.floor(oy + math.sin(ang) * r)
@@ -711,7 +723,15 @@ function M.nbHouseScore(c, origin, crewN, h, withLoaded, lean)
 end
 function M.nbChooseHouse(origin, crewN, h, lean)
     local refused, ranked = {}, {}
-    for _, c in ipairs(M.nbCandidates(origin)) do
+    local cands = M.nbCandidates(origin)
+    local near, far = #cands, nil
+    -- Fix 3: only when the near probe saw no house at all (not when all were refused): one wider look, 24 squares
+    if near == 0 and type(M.nbCfg.probeRadiiFar) == "table" then
+        cands = M.nbCandidates(origin, M.nbCfg.probeRadiiFar)
+        far = #cands
+    end
+    M.nbProbeSeen = { near = near, far = far }
+    for _, c in ipairs(cands) do
         local ex = M.nbExcluded(c, h)
         if ex then refused[ex] = (refused[ex] or 0) + 1
         else
@@ -728,6 +748,7 @@ function M.nbChooseHouse(origin, crewN, h, lean)
     table.sort(ranked, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.key < b.key end)
     local best = ranked[1]
     if best == nil or best.score < 0 then return nil, refused, ranked end
+    best.farProbe = far ~= nil and far > 0 or nil
     if best.big and type(ALifeBuildPrefs) == "table" and type(ALifeBuildPrefs.finish) == "function" then pcall(ALifeBuildPrefs.finish, best) end -- a wing of a big place
     return best, refused, ranked
 end
@@ -1019,7 +1040,7 @@ function M.nbFoundTick(h)
     local day = math.floor(h / 24)
     if M.stDaily and st.stDay ~= day then st.stDay = day; pcall(M.stDaily, h) end -- Fix 2: once a game day
     if settleOn() then pcall(ALifeSettle.foundPass, scan, st, h, day) end -- at most once a game hour
-    if #M.nbActive() >= M.nbCap() then
+    if M.nbCapCount() >= M.nbCap() then
         if settleOn() then pcall(ALifeSettle.foundCap) end -- every pass while full; prints on change / once a day
         return 0
     end
@@ -1032,7 +1053,7 @@ function M.nbFoundTick(h)
         local gid = scan.order[M.nbFoundCursor]
         local g = scan.groups[gid]
         local gk = g and g.key or gid -- Fix 2: the stable group key
-        if g and st.tried[gk] ~= day then
+        if g and st.tried[gk] ~= day and (st.siteTry[gk] == nil or h - (tonumber(st.siteTry[gk]) or -1e9) >= M.nbCfg.siteRetryH) then
             local ok = true
             for _, r in ipairs(g.members) do
                 local okE, whyE = M.nbEligible(r)
@@ -1066,20 +1087,25 @@ function M.nbFoundTick(h)
                         if c then
                             local haven, b = M.nbCreate(gk, g.members, c, h, table.concat(why, ", "))
                             M.nbLastDecision.founded = haven.id
+                            st.siteTry[gk] = nil
                             if M.stQueueSquads then pcall(M.stQueueSquads, g.members, haven.id, h) end -- Fix 2: squads of squad members get tagged
                             log("founded " .. b.name .. " (" .. haven.id .. ") for " .. gk .. " score " .. score .. " roll " .. roll
                                 .. " house " .. tostring(c.score) .. ": " .. table.concat(c.why or {}, ", "))
-                            settleSay("found", gk, true, "founded " .. tostring(b.name) .. " (" .. tostring(haven.id) .. ") score=" .. score .. " roll=" .. roll)
+                            settleSay("found", gk, true, "founded " .. tostring(b.name) .. " (" .. tostring(haven.id) .. ") score=" .. score .. " roll=" .. roll .. (c.farProbe and " (far probe)" or ""))
                             M.nbScanCache = nil
                             return 1
                         end
                         M.nbStats.refusedSite = M.nbStats.refusedSite + 1
+                        st.tried[gk] = nil -- Fix 3: not "tried today"; try again in siteRetryH game hours
+                        st.siteTry[gk] = h
                         if settleOn() then
                             local keys, n, parts = {}, #(ranked or {}), {}
                             for k, v in pairs(type(refused) == "table" and refused or {}) do keys[#keys + 1] = k; n = n + (tonumber(v) or 0) end
                             table.sort(keys, function(a, b2) return tostring(a) < tostring(b2) end)
                             for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. ":" .. tostring(refused[k]) end
-                            settleSay("found", gk, false, "site candidates=" .. n .. " usable=" .. #(ranked or {}) .. " refused=" .. (#parts > 0 and table.concat(parts, ",") or "none"))
+                            settleSay("found", gk, false, "site candidates=" .. n .. " usable=" .. #(ranked or {}) .. " refused=" .. (#parts > 0 and table.concat(parts, ",") or "none")
+                                .. " near=" .. tostring(M.nbProbeSeen and M.nbProbeSeen.near or "?") .. " far=" .. tostring(M.nbProbeSeen and M.nbProbeSeen.far or "-")
+                                .. " retry in " .. tostring(M.nbCfg.siteRetryH) .. "h")
                         end
                     elseif settleOn() then
                         settleSay("found", gk, false, "site no position")
@@ -1095,6 +1121,7 @@ function M.nbFoundTick(h)
     local cnt = 0
     for gid, sh in pairs(st.seen) do cnt = cnt + 1; if scan.groups[gid] == nil and h - (tonumber(sh) or h) > 24 * 14 then st.seen[gid] = nil end end
     for gid, d in pairs(st.tried) do if tonumber(d) == nil or d < day - 2 then st.tried[gid] = nil end end
+    for gid, sh in pairs(st.siteTry) do if tonumber(sh) == nil or h - sh > 48 then st.siteTry[gid] = nil end end
     return 0
 end
 

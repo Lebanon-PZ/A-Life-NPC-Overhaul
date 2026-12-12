@@ -112,6 +112,7 @@ function A.capInfo()
     if M == nil then return out end
     local list = fn(M, "nbActive") and M.nbActive() or {}
     out.bases = #list
+    out.counted = fn(M, "nbCapCount") and (M.nbCapCount()) or #list
     for _, b in ipairs(list) do
         if b.seeded then out.seeded = out.seeded + 1 end
         if b.outpostOf then out.outposts = out.outposts + 1 end
@@ -126,7 +127,10 @@ function A.capInfo()
     return out
 end
 local function capText(c)
-    return "bases=" .. c.bases .. "/" .. c.cap .. " seeded=" .. c.seeded .. " outposts=" .. c.outposts
+    local counted = c.counted or c.bases
+    local t = "bases=" .. counted .. "/" .. c.cap .. " seeded=" .. c.seeded
+    if counted ~= c.bases then t = t .. " outposts=" .. (c.bases - counted) .. " (not counted)" else t = t .. " outposts=" .. c.outposts end
+    return t
 end
 A.capText = capText
 

@@ -214,6 +214,30 @@ function WL.groupGone(g, why, byKey, keepId)
     end
     return n
 end
+-- a player's have / seen / erased keep only ids of facts that still exist, and asked keeps today only. At most once a game hour
+-- (a fact is only ever trimmed then), 200 player rows a pass with a cursor so a big server never does it all at once.
+WL.PRUNE_ROWS = 200
+function WL.prunePlayers(d, h)
+    if h - (tonumber(d.prunedH) or -99) < 1 then return end
+    d.prunedH = h
+    local day = math.floor(h / 24)
+    local skip, done = tonumber(d.pruneAt) or 0, 0
+    local i, ended = 0, true
+    for _, p in pairs(d.p) do
+        i = i + 1
+        if i > skip then
+            if done >= WL.PRUNE_ROWS then ended = false; break end
+            done = done + 1
+            if type(p) == "table" then
+                for _, k in ipairs({ "have", "seen", "erased" }) do
+                    if type(p[k]) == "table" then for id in pairs(p[k]) do if d.facts[id] == nil then p[k][id] = nil end end end
+                end
+                if type(p.asked) == "table" then for uid, dd in pairs(p.asked) do if dd ~= day then p.asked[uid] = nil end end end
+            end
+        end
+    end
+    d.pruneAt = ended and 0 or (skip + done)
+end
 -- bounded: gone facts older than a few days go, then the oldest past events
 function WL.trim()
     local d = WL.store()
@@ -222,6 +246,7 @@ function WL.trim()
     for id, f in pairs(d.facts) do
         if f.gone and h - (tonumber(f.goneH) or h) > 24 * 7 then d.facts[id] = nil else list[#list + 1] = f end
     end
+    WL.prunePlayers(d, h)
     local max = math.max(20, num("wlMax"))
     if #list <= max then return end
     table.sort(list, function(a, b)
@@ -807,15 +832,20 @@ end
 ----------------------------------------------------------------------------------------------------------------
 -- commands from the client (seen, erased)
 ----------------------------------------------------------------------------------------------------------------
+WL.MAX_IDS = 38   -- most ids one wlSeen call may carry (the map sends 38 at a time)
 function WL.markSeen(player, args)
     if type(args) ~= "table" then return 0 end
     local p = WL.pdata(player)
     local n = 0
-    if args.all == true then
+    if args.all == true then -- only this player's own list
         for id in pairs(p.have) do p.seen[id] = true; n = n + 1 end
         return n
     end
-    for _, id in pairs(args) do if type(id) == "string" then p.seen[id] = true; n = n + 1 end end
+    local facts = WL.store().facts
+    for _, id in pairs(args) do
+        if n >= WL.MAX_IDS then break end
+        if type(id) == "string" and facts[id] ~= nil then p.seen[id] = true; n = n + 1 end
+    end
     return n
 end
 -- the player rubbed our mark off (or pressed Forget): it stays off until there's newer news about it
@@ -836,8 +866,16 @@ end
 local Cmd = ALifeCmd
 if type(Cmd) ~= "table" then pcall(require, "ALifeNPCOverhaul/ALifeCmd"); Cmd = ALifeCmd end
 if type(Cmd) == "table" and fn(Cmd, "onServer") then
-    Cmd.onServer("wlSeen", function(player, args) WL.markSeen(player, args) end)
-    Cmd.onServer("wlErased", function(player, args) WL.markErased(player, args) end)
+    -- never rethrown (an error would switch the command off); the first error per command is logged once
+    local errOnce = {}
+    local function safe(name, f)
+        return function(player, args)
+            local ok, err = pcall(f, player, args)
+            if not ok and not errOnce[name] then errOnce[name] = true; print(TAG .. " " .. name .. " error (logged once): " .. tostring(err)) end
+        end
+    end
+    Cmd.onServer("wlSeen", safe("wlSeen", function(player, args) WL.markSeen(player, args) end))
+    Cmd.onServer("wlErased", safe("wlErased", function(player, args) WL.markErased(player, args) end))
 end
 local R = ALifeRemote
 if type(R) == "table" and fn(R, "view") then

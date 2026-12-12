@@ -50,6 +50,82 @@ local function aflag(k) return aset(k) ~= false end
 WL.astats = WL.astats or { scouts = 0, orders = 0, pins = 0, asked = 0, bought = 0, told = 0, sold = 0, blamed = 0, gate = 0, verdicts = 0 }
 local S = WL.astats
 
+----------------------------------------------------------------------------------------------------------------
+-- who may do what (Stage 9 item 2). Every check is world side, once per command (one click). Single player passes all.
+----------------------------------------------------------------------------------------------------------------
+WL.NEAR_TILES = 6        -- "near": the player stands this close to the NPC's live body
+WL.RATE_MS = 250         -- one call per player per command (real time); extra calls are dropped. wlSeen / wlErased are exempt
+local refusedAt, errLogged = {}, {}
+local function pname(player)
+    local n = nil
+    pcall(function() n = player:getUsername() end)
+    return tostring(n or WL.keyOf(player))
+end
+local function campOk(player)
+    if ALifeSide.sp() then return true end
+    local B = BRx()
+    if B and fn(B, "isCampPlayer") then local ok, yes = pcall(B.isCampPlayer, player); return ok and yes == true end
+    return false
+end
+-- a manager of the camp's base: Jeem's canManage (through the camp vote's one check), or an admin. Without Jeem on a server: no
+local function manageOk(player)
+    if ALifeSide.sp() then return true end
+    local base = nil
+    if type(ALifeCamp) == "table" and fn(ALifeCamp, "base") then local ok, b = pcall(ALifeCamp.base, player); if ok then base = b end end
+    local V = ALifeCampVote
+    if base ~= nil and type(V) == "table" and fn(V, "canManage") then
+        local ok, yes = pcall(V.canManage, player, base)
+        if ok and yes == true then return true end
+    end
+    local admin = false
+    pcall(function() admin = ALifeSide.isAdmin(player) == true end)
+    return admin
+end
+-- need: "camp" | "manage" | "near" (args.uid: a person with a record, standing within NEAR_TILES). Returns ok, why (a short line)
+function WL.canAct(player, need, args)
+    if player == nil then return false, "Nobody asked." end
+    if need == "camp" then
+        if campOk(player) then return true end
+        return false, "Only people in the camp can do that."
+    elseif need == "manage" then
+        if manageOk(player) then return true end
+        return false, "Only the camp's leaders can give orders."
+    elseif need == "near" then
+        local uid = type(args) == "table" and args.uid ~= nil and tostring(args.uid) or nil
+        if uid == nil or K.rec(uid) == nil then return false, "Nobody by that name." end
+        if ALifeSide.sp() then return true end
+        local ok, yes = false, false
+        if type(ALifePolicy) == "table" and fn(ALifePolicy, "near") then ok, yes = pcall(ALifePolicy.near, player, uid, WL.NEAR_TILES) end
+        if ok and yes == true then return true end
+        return false, "Stand next to them first."
+    end
+    return false, "Not allowed."
+end
+-- a refusal: the player gets a short toast; the log gets one line per player per command per 10 game minutes
+local function deny(player, name, why)
+    local key = pname(player) .. ":" .. name
+    local h = K.hours()
+    if refusedAt[key] == nil or h - refusedAt[key] >= 1 / 6 then
+        refusedAt[key] = h
+        print(TAG .. " " .. name .. " refused for " .. pname(player) .. ": " .. tostring(why))
+    end
+    if type(ALifeCmd) == "table" and fn(ALifeCmd, "reply") then pcall(ALifeCmd.reply, player, "wlDone", { ok = false, why = tostring(why), words = tostring(why) }) end
+    return false
+end
+-- every handler body runs inside this: rate limit, pcall, never a rethrow (an error would switch the command off for everyone)
+local function guarded(name, body)
+    return function(player, args)
+        if type(ALifePolicy) == "table" and fn(ALifePolicy, "cooldown") then
+            local okc, pass = pcall(ALifePolicy.cooldown, player, "wl:" .. name, WL.RATE_MS)
+            if okc and pass == false then return end
+        end
+        local ok, err = pcall(body, player, type(args) == "table" and args or {})
+        if not ok then
+            if not errLogged[name] then errLogged[name] = true; print(TAG .. " " .. name .. " error (logged once): " .. tostring(err)) end
+            if type(ALifeCmd) == "table" and fn(ALifeCmd, "reply") then pcall(ALifeCmd.reply, player, "wlDone", { ok = false, why = "error", words = "That didn't work." }) end
+        end
+    end
+end
 local function reply(player, name, payload) if type(ALifeCmd) == "table" and fn(ALifeCmd, "reply") then pcall(ALifeCmd.reply, player, name, payload) end end
 local function cb() local B = BRx(); if B and fn(B, "youRec") then local ok, r = pcall(B.youRec); if ok then return r end end; return nil end
 local function rec(uid) return K.rec(uid) end
@@ -118,8 +194,11 @@ function WL.orders()
 end
 function WL.orderOf(g) if not aflag("wlOrders") or g == nil then return nil end; return WL.orders()[tostring(g)] end
 function WL.setOrder(player, args)
-    if not aflag("wlOrders") or type(args) ~= "table" or args.g == nil then return false end
+    if not aflag("wlOrders") or type(args) ~= "table" or args.g == nil then return false, "Orders are off." end
+    local B = BRx()
+    if not (B and fn(B, "base")) or B.base(tostring(args.g)) == nil then return false, "Nobody knows that group." end
     local o = tostring(args.o or "")
+    if not (WL.ORDERS[o] or o == "" or o == "none") then return false, "That isn't an order." end
     WL.orders()[tostring(args.g)] = WL.ORDERS[o] and o or nil
     S.orders = S.orders + 1
     return true
@@ -174,18 +253,23 @@ function WL.pin(player, args)
     local pl = nil
     if fn(M, "plAdd") then local ok, r = pcall(M.plAdd, label, tonumber(args.x), tonumber(args.y), 0); if ok then pl = r end end
     local id = "pin:" .. tostring(pl and pl.id or (math.floor(args.x) .. "_" .. math.floor(args.y)))
-    WL.mine(player, { id = id, k = "pin", x = args.x, y = args.y, t = label, h = hours(), src = "saw", ink = "you" })
+    WL.mine(player, { id = id, k = "pin", x = args.x, y = args.y, t = label, h = hours(), src = "saw", ink = "you", by = WL.keyOf(player) })
     local f = WL.store().facts[id]
     if f then f.pl = pl and pl.id or nil; f.pk = kind end
     S.pins = S.pins + 1
     return true, "Pinned: " .. label
 end
 function WL.unpin(player, args)
-    if type(args) ~= "table" or args.id == nil then return false end
+    if type(args) ~= "table" or args.id == nil then return false, "No such pin." end
     local f = WL.store().facts[tostring(args.id)]
-    if f == nil or f.k ~= "pin" then return false end
+    if f == nil or f.k ~= "pin" then return false, "No such pin." end
     -- audit L1 (MP server only): you can only take off a pin you can see on your own map
-    if ALifeSide.mpServer() then local p, key = WL.pdata(player); if not WL.visible(f, p, key) then return false end end
+    if ALifeSide.mpServer() then local p, key = WL.pdata(player); if not WL.visible(f, p, key) then return false, "No such pin." end end
+    -- your own pin, or a manager's say-so (a pin from before owners were kept has no owner: managers only)
+    if f.by == nil or tostring(f.by) ~= WL.keyOf(player) then
+        local okM, whyM = WL.canAct(player, "manage")
+        if not okM then return false, "That's someone else's pin. Only the camp's leaders can take it off." end
+    end
     if f.pl and fn(M, "plRemove") then pcall(M.plRemove, f.pl) end
     WL.gone(f.id, "you took the pin off", WL.keyOf(player))
     return true
@@ -319,12 +403,17 @@ function WL.buy(player, args)
     if pick == nil then return false, "They don't know that any more." end
     local T = ALifeTrade
     if not (T and fn(T, "postTake")) then return false, "You have no trading post to pay from." end
-    local items, got = T.postTake("food", anum("wlPrice"))
-    if #items == 0 then return false, "Nothing at your trading post to pay with (they take food)." end
-    if b and fn(M, "nbStashList") and fn(M, "nbHavenOf") then
-        local stash = M.nbStashList(M.nbHavenOf(b), true)
-        if type(stash) == "table" then for _, t in ipairs(items) do stash[#stash + 1] = t end end
+    -- a trader with a home gets paid into their stash: if there's none to pay into, take nothing and teach nothing
+    local stash = nil
+    if b then
+        if not (fn(M, "nbStashList") and fn(M, "nbHavenOf")) then return false, "They can't take payment here." end
+        local okS, st = pcall(function() return M.nbStashList(M.nbHavenOf(b), true) end)
+        if not okS or type(st) ~= "table" then return false, "They can't take payment here." end
+        stash = st
     end
+    local okT, items = pcall(T.postTake, "food", anum("wlPrice"))
+    if not okT or type(items) ~= "table" or #items == 0 then return false, "Nothing at your trading post to pay with (they take food)." end
+    if stash then for _, t in ipairs(items) do stash[#stash + 1] = t end end
     teach(pick.id, pick.k, 0.6, "traders", b and b.id or nil, hours())
     hand(player, { pick.id })
     S.bought = S.bought + 1
@@ -343,6 +432,7 @@ end
 function WL.tellList(player, args)
     if type(args) == "table" and args.to == nil and args.uid ~= nil then local mb = baseOfUid(args.uid); if mb then args.to = mb.id end end
     if not aflag("wlSell") or type(args) ~= "table" or args.to == nil then return { none = "They don't belong to any group you could tell things to." } end
+    if args.uid ~= nil and K.rec(tostring(args.uid)) == nil then return { none = "They don't belong to any group you could tell things to." } end
     local B = BRx()
     local b = B and fn(B, "base") and B.base(tostring(args.to)) or nil
     if b == nil then return { none = "You don't know where to find them." } end
@@ -367,6 +457,10 @@ function WL.tell(player, args)
     if not canReach(player, b, args.uid) then return false, "They're out of reach." end
     local f = WL.store().facts[tostring(args.id)]
     if f == nil or f.gone ~= nil or f.k ~= "camp" then return false, "You don't know that any more." end
+    -- only what is on your own map: you can't pass on (and so learn) what you were never told
+    local pd, pkey = WL.pdata(player)
+    if not WL.visible(f, pd, pkey) then return false, "You don't know that any more." end
+    if args.uid ~= nil and K.rec(tostring(args.uid)) == nil then return false, "Nobody by that name." end
     local c = cb()
     local k = c and type(c.brain) == "table" and type(c.brain.know) == "table" and c.brain.know[tostring(f.g)] or {}
     local fields = { x = f.x, y = f.y, crew = k.crew, hostile = k.hostile, name = k.name, via = "you" }
@@ -444,19 +538,47 @@ end
 ----------------------------------------------------------------------------------------------------------------
 local Cmd = ALifeCmd
 if type(Cmd) == "table" and fn(Cmd, "onServer") then
-    Cmd.onServer("wlScout", function(player, args) local ok, w = WL.scout(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") }) end)
-    Cmd.onServer("wlOrder", function(player, args) WL.setOrder(player, args) end)
-    Cmd.onServer("wlPin", function(player, args) local ok, w = WL.pin(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") }) end)
-    Cmd.onServer("wlUnpin", function(player, args) WL.unpin(player, args) end)
-    Cmd.onServer("wlAsk", function(player, args) local r = WL.ask(player, args); if r then reply(player, "wlSaid", r) end end)
-    Cmd.onServer("wlBuyList", function(player, args) reply(player, "wlOffers", WL.buyList(player, args)) end)
-    Cmd.onServer("wlBuy", function(player, args) local ok, w = WL.buy(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") }) end)
-    Cmd.onServer("wlTellList", function(player, args) reply(player, "wlTellOpts", WL.tellList(player, args)) end)
-    Cmd.onServer("wlTell", function(player, args)
+    local function done(player, ok, w) reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") }) end
+    Cmd.onServer("wlScout", guarded("wlScout", function(player, args)
+        local ok, why = WL.canAct(player, "camp", args); if not ok then return deny(player, "wlScout", why) end
+        if args.g == nil or type(args.g) == "table" then return deny(player, "wlScout", "Nobody knows the way there now.") end
+        local okS, w = WL.scout(player, args); done(player, okS, w)
+    end))
+    Cmd.onServer("wlOrder", guarded("wlOrder", function(player, args)
+        local ok, why = WL.canAct(player, "manage", args); if not ok then return deny(player, "wlOrder", why) end
+        local okO, w = WL.setOrder(player, args); if not okO then deny(player, "wlOrder", w) end
+    end))
+    Cmd.onServer("wlPin", guarded("wlPin", function(player, args)
+        local ok, why = WL.canAct(player, "camp", args); if not ok then return deny(player, "wlPin", why) end
+        local okP, w = WL.pin(player, args); done(player, okP, w)
+    end))
+    Cmd.onServer("wlUnpin", guarded("wlUnpin", function(player, args)
+        local ok, w = WL.unpin(player, args); if not ok then deny(player, "wlUnpin", w) end
+    end))
+    Cmd.onServer("wlAsk", guarded("wlAsk", function(player, args)
+        local ok, why = WL.canAct(player, "near", args); if not ok then return deny(player, "wlAsk", why) end
+        local r = WL.ask(player, args); if r then reply(player, "wlSaid", r) end
+    end))
+    Cmd.onServer("wlBuyList", guarded("wlBuyList", function(player, args)
+        local ok, why = WL.canAct(player, "near", args); if not ok then return deny(player, "wlBuyList", why) end
+        reply(player, "wlOffers", WL.buyList(player, args))
+    end))
+    Cmd.onServer("wlBuy", guarded("wlBuy", function(player, args)
+        local ok, why = WL.canAct(player, "camp", args); if not ok then return deny(player, "wlBuy", why) end
+        ok, why = WL.canAct(player, "near", args); if not ok then return deny(player, "wlBuy", why) end
+        local okB, w = WL.buy(player, args); done(player, okB, w)
+    end))
+    Cmd.onServer("wlTellList", guarded("wlTellList", function(player, args)
+        local ok, why = WL.canAct(player, "camp", args); if not ok then return deny(player, "wlTellList", why) end
+        reply(player, "wlTellOpts", WL.tellList(player, args))
+    end))
+    Cmd.onServer("wlTell", guarded("wlTell", function(player, args)
+        local ok, why = WL.canAct(player, "camp", args); if not ok then return deny(player, "wlTell", why) end
         -- audit H6: one tell every few seconds per player (each one is worth reputation); MP server only
-        if type(ALifePolicy) == "table" and not ALifePolicy.cooldown(player, "wlTell", WL.TELL_COOLDOWN_MS) then reply(player, "wlDone", { ok = false, words = "Give them a moment." }); return end
-        local ok, w = WL.tell(player, args); reply(player, "wlDone", { ok = ok == true, words = tostring(w or "") })
-    end)
+        if type(ALifePolicy) == "table" and not ALifePolicy.cooldown(player, "wlTell", WL.TELL_COOLDOWN_MS) then done(player, false, "Give them a moment."); return end
+        -- (standing next to them, or in radio reach of their group, is WL.tell's own check: the World window tells over the radio)
+        local okT, w = WL.tell(player, args); done(player, okT, w)
+    end))
 end
 local R = ALifeRemote
 if type(R) == "table" and fn(R, "view") then

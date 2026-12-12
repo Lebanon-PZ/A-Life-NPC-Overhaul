@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- NPCs no longer walk to a car and turn back when zombies or players are close; they keep going on foot.
 - When a camp catches you stealing, auto mode now talks instead of handing over your items, and the card comes back if you reload before answering.
 - You now get one clear radio letter when a raid is heading for your camp, and another if they turn back.
 - In multiplayer, only camp leaders can give map orders or remove other people's pins, and trading map news needs you standing next to the trader.

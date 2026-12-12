@@ -100,14 +100,28 @@ function V.ms() local n = 0; pcall(function() n = getTimestampMs() end); return 
 -- real seconds at this world's day length -> game hours (GameTime:getMinutesPerDay, the call ALifeTalkPatch.dayFactor already
 -- uses; the sandbox default, then 90, when it can't be read). At least 1 game minute. Questions run on game time, so a
 -- pause or a reload doesn't use up the player's answer time.
-function V.secToGameHours(sec)
+function V.dayMinutes()
     local mpd = nil
     pcall(function() mpd = tonumber(getGameTime():getMinutesPerDay()) end)
     if mpd == nil or mpd <= 0 then pcall(function() mpd = tonumber(getSandboxOptions():getDayLengthMinutesDefault()) end) end
     if mpd == nil or mpd <= 0 then mpd = 90 end
-    local h = (tonumber(sec) or 0) * 24 / (mpd * 60)
+    return mpd
+end
+function V.secToGameHours(sec)
+    local h = (tonumber(sec) or 0) * 24 / (V.dayMinutes() * 60)
     if h < 1 / 60 then h = 1 / 60 end
     return h
+end
+function V.gameHoursToSec(h) return (tonumber(h) or 0) * V.dayMinutes() * 60 / 24 end
+-- which question windows this session has already put on which player's screen (not saved: a reload starts empty, so every
+-- question still open after a load is shown once again). Reset past 200 so it can't grow.
+V.opened = V.opened or {}
+V.openedN = V.openedN or 0
+function V.openedKey(id, player) return tostring(id) .. "|" .. tostring(ALifeBonds ~= nil and ALifeBonds.keyOf(player) or "") end
+function V.markOpen(id, player)
+    if V.openedN > 200 then V.opened, V.openedN = {}, 0 end
+    local k = V.openedKey(id, player)
+    if not V.opened[k] then V.opened[k] = true; V.openedN = V.openedN + 1 end
 end
 function V.askUntilH() return V.hours() + V.secToGameHours(V.num("visitAskSec")) end
 -- has this open question run out (+ the 3 s grace, in game time)? An old save's question has untilMs and no untilH: it is
@@ -639,6 +653,7 @@ function V.step(v, h)
     local base = V.base(v)
     if base == nil then return V.finish(v, "no_base") end
     v.phase = v.phase or "walking"
+    if (v.q ~= nil or v.spotAsk ~= nil or v.termsAsk ~= nil) and fn(V, "reopen") then pcall(V.reopen, v, record, base) end
     if v.phase == "walking" then
         V.lookForGate(v, base)
         local x, y = V.posOf(key, record)

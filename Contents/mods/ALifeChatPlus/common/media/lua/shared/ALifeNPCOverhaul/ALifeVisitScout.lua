@@ -137,14 +137,16 @@ function V.spotRoll(v, record, player, base, h)
 end
 V.tickers[#V.tickers + 1] = V.spotRoll
 
+V.SPOT_OPTIONS = { { id = "go", label = "Let them go.", tone = "normal" }, { id = "hold", label = "Hold them.", tone = "important" },
+    { id = "run", label = "Run them off.", tone = "risky" } }
 function V.askSpot(v, record, player, why)
     if v.spotAsk ~= nil then return end
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
-    v.spotAsk = { id = id, untilH = V.askUntilH() }
+    v.spotAsk = { id = id, untilH = V.askUntilH(), text = why }
+    V.markOpen(id, player)
     ALifeCmd.reply(player, "visitAskOpen", { id = id, uid = tostring(v.uid), name = V.name(record), topic = "Caught", kind = "callout",
-        text = why, options = { { id = "go", label = "Let them go.", tone = "normal" }, { id = "hold", label = "Hold them.", tone = "important" },
-            { id = "run", label = "Run them off.", tone = "risky" } }, seconds = V.num("visitAskSec"), autoOpen = true })
+        text = why, options = V.SPOT_OPTIONS, seconds = V.num("visitAskSec"), autoOpen = true })
 end
 -- their group learns they were caught
 function V.groupKnows(v, record, how)

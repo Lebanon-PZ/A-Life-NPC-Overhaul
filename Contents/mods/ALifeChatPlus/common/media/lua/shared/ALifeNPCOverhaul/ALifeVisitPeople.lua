@@ -151,16 +151,18 @@ function V.pickTerm(v, record, base)
     local k = V.pick(list)
     return { kind = k, who = (k == "comes") and tostring(kin.uid) or nil, whoName = (k == "comes") and V.first(kin) or nil }
 end
+V.TERMS_OPTIONS = { { id = "yes", label = "Alright. Deal.", tone = "important" }, { id = "no", label = "No. No conditions.", tone = "risky" } }
 function V.askTerms(v, record, player, term)
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
     local text = V.TERM_ASK[term.kind]
     if term.kind == "comes" then text = string.format(text, term.whoName) end
-    v.termsAsk = { id = id, term = term, untilH = V.askUntilH() }
+    v.termsAsk = { id = id, term = term, untilH = V.askUntilH(), text = text }
+    V.markOpen(id, player)
     v.termDone = true
     V.say(v.uid, text, player)
     ALifeCmd.reply(player, "visitAskOpen", { id = id, uid = tostring(v.uid), name = V.name(record), topic = "Terms", kind = "callout", text = text,
-        options = { { id = "yes", label = "Alright. Deal.", tone = "important" }, { id = "no", label = "No. No conditions.", tone = "risky" } },
+        options = V.TERMS_OPTIONS,
         seconds = V.num("visitAskSec"), autoOpen = true })
 end
 function V.needBadly(record)

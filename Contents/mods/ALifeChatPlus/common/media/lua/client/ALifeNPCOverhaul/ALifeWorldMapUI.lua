@@ -632,11 +632,24 @@ function U.renderMap(map)
 end
 -- right-click on the map: pin a place (added to the vanilla admin / debug menu when that one shows)
 U.PIN_KINDS = { { "stay", "Stay away" }, { "trade", "Trade" }, { "loot", "Loot" }, { "theirs", "Theirs" }, { "note", "Note..." } }
+-- a context menu that is showing and has options in it
+function U.menuOpen(ctx)
+    if type(ctx) ~= "table" or ctx.javaObject == nil or type(ctx.getIsVisible) ~= "function" then return false end
+    if not ctx:getIsVisible() then return false end
+    if type(ctx.options) == "table" and #ctx.options > 0 then return true end
+    return (tonumber(ctx.numOptions) or 0) > 1
+end
 function U.rightMenu(map, x, y, vanillaShown)
     if setting("wlPins", true) == false then error("pins off") end
     local wx, wy = map.mapAPI:uiToWorldX(x, y), map.mapAPI:uiToWorldY(x, y)
+    -- add to the menu vanilla just built (admin / debug: Teleport Here etc.) when one is open. ISContextMenu.get
+    -- clears the player's menu, so it is only called when nothing is showing (vanilla's map menu often returns nil,
+    -- not true, so its return value alone can't tell us)
     local ctx = nil
-    if vanillaShown then ctx = getPlayerContextMenu(0) else ctx = ISContextMenu.get(0, x + map:getAbsoluteX(), y + map:getAbsoluteY()) end
+    local open = type(getPlayerContextMenu) == "function" and getPlayerContextMenu(0) or nil
+    if U.menuOpen(open) or (vanillaShown and open ~= nil) then ctx = open
+    else ctx = ISContextMenu.get(0, x + map:getAbsoluteX(), y + map:getAbsoluteY()) end
+    if ctx == nil then error("no context menu") end
     local o = ctx:addOption("Pin a place here", nil, nil)
     local sub = ISContextMenu:getNew(ctx)
     ctx:addSubMenu(o, sub)

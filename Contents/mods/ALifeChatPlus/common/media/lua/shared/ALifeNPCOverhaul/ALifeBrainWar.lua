@@ -606,7 +606,13 @@ function BR.runHalfway(run, h)
     run.seenHalf = true
     local b = BR.home(run.from)
     if run.target == "you" then
-        if BR.flag("brainWarn") and b then BR.campLetter("Word on the radio: armed people from " .. tostring(b.name) .. " are heading your way.", true) end
+        -- the world map writes the one warning letter when it is on (Stage 9 item 3); the brain's own is the fallback
+        local WM = ALifeWorldMap
+        if type(WM) == "table" and type(WM.threatOn) == "function" and type(WM.threatLetter) == "function" and WM.threatOn() then
+            local ok, n = pcall(WM.threatLetter, run, h)
+            if ok and n ~= nil then return end
+        end
+        if BR.flag("brainWarn") and b then run.brainLettered = true; BR.campLetter("Word on the radio: armed people from " .. tostring(b.name) .. " are heading your way.", true) end
         return
     end
     local o = BR.base(run.target)

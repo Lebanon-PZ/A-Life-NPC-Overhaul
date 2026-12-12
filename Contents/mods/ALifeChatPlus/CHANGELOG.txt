@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- The server log now says whether the Steward's farming found the game's farming system and ground check, so a server where nobody ever plants a plot is easier to diagnose.
 - Old saves that still had the camp on Run it, without you ever choosing it, now start on Advisor: the camp asks before sending anyone out. Change it any time in Settings.
 - The camp no longer takes your Steward, your cook, or the woodcutters the Steward sent out and puts them on guard or other work. If that leaves the camp short of guards, the daily letter says so.
 - A question a visitor was waiting on when you saved comes back on screen after you load, with the time you had left.

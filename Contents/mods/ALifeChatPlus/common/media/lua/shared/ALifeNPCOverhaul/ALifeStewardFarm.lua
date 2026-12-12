@@ -479,7 +479,8 @@ if type(Events) == "table" and Events.OnGameStart then
     Events.OnGameStart.Add(function()
         pcall(SF.install)
         log("ready v" .. SF.VERSION .. ": farming from scratch (" .. (set("stewardFarm") ~= false and "on" or "off") .. "), water (" .. (set("stewardWater") ~= false and "on" or "off")
-            .. "), farming system " .. (sys() and "found" or "not here"))
+            .. "), farming system " .. (sys() and "found" or "not here")
+            .. ", dirt check: " .. (type(ISShovelGroundCursor) == "table" and type(ISShovelGroundCursor.GetDirtGravelSand) == "function" and "cursor" or "missing (no plots)"))
     end)
 end
 return SF

@@ -4,7 +4,8 @@
 --   Server answers: ALifeCmd.reply(player, name, payload) -> sendServerCommand(...) in MP, a direct call in SP.
 --   Handlers: ALifeCmd.onServer(name, fn(player, args)), ALifeCmd.onClient(name, fn(payload)).
 -- Args cross the network, so only plain strings / numbers / booleans (and plain tables, 3 levels deep) are sent;
--- strings are capped. A handler that errors logs one line and is switched off for the session.
+-- strings are capped. A handler that errors logs its first error; it is switched off for the session only after
+-- C.maxFails errors in a row (a success in between resets the count), same rule as AA_Tick.
 -- Audit H3: on an MP server a handler that fails on one client's message stays on for everyone; the failure is
 -- counted for that sender (ALifePolicy), and each sender has a per-command rate limit.
 require "ALifeNPCOverhaul/AA_Side"
@@ -17,6 +18,9 @@ C.MODULE = "ALifeNPCOverhaul"
 C.server = C.server or {}
 C.client = C.client or {}
 C.off = C.off or {}
+C.maxFails = C.maxFails or 5
+C.fails = C.fails or {}   -- consecutive failures per "kind:name"; nil = none
+C.logged = C.logged or {} -- first error per "kind:name" already logged
 C.metrics = C.metrics or { sent = 0, handled = 0, replied = 0, dropped = 0 }
 C.MAX_STR = 300
 C.MAX_KEYS = 40
@@ -78,10 +82,18 @@ local function run(kind, list, name, a, b, net)
         return false, nil
     end
     if not ok then
-        C.off[key] = true
-        log(kind .. " handler '" .. name .. "' failed, off for this session: " .. tostring(out))
+        -- client handlers and the single player path: log the first error, switch off only after maxFails in a row
+        local c = (C.fails[key] or 0) + 1
+        C.fails[key] = c
+        if not C.logged[key] then C.logged[key] = true; log(kind .. " handler '" .. name .. "' error: " .. tostring(out)) end
+        if c >= C.maxFails then
+            C.off[key] = true
+            C.fails[key] = nil
+            log(kind .. " handler '" .. name .. "' failed " .. c .. " times in a row, off for this session: " .. tostring(out))
+        end
         return false, nil
     end
+    if C.fails[key] ~= nil then C.fails[key] = nil end
     return true, out
 end
 

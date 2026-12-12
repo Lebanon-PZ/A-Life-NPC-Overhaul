@@ -4,7 +4,7 @@
 --   ALifePolicy.declare(name, kind)    : the policy a network name has ("owner", "self", "admin", "anyone", ...).
 --                                        Names with none are listed once at server start (ALifePolicy.undeclared()).
 --   ALifePolicy.gate(player, name)     : per-player, per-command rate limit + a sender that keeps sending broken
---                                        commands is ignored for a while. Never switches a feature off for everyone.
+--                                        commands is ignored for that command name only, for a while. Never switches a feature off for everyone.
 --   ALifePolicy.failed(player, name, e): a handler failed on one sender's input: counted for that sender only.
 --   ALifePolicy.mayCommand(player, uid, verb) : may this player give this NPC an order (party, place, RTS)?
 --   ALifePolicy.settlerMine(player, uid)      : does this settler live at this player's base?
@@ -32,7 +32,15 @@ local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" e
 local function M() return type(ALifeLLMTalk) == "table" and ALifeLLMTalk or nil end
 local function nowMs() if type(getTimestampMs) == "function" then return getTimestampMs() end return os.time() * 1000 end
 local function on(player) return player ~= nil and ALifeSide.mpServer() end
-local function keyOf(player) local k = ALifeSide.keyOf(player); return k and tostring(k) or "?" end
+local function keyOf(player)
+    local k = ALifeSide.keyOf(player)
+    if k == nil or k == "sp:0" then -- no key: the username keeps keyless players out of one shared bucket
+        local u = nil
+        if player ~= nil then pcall(function() u = player:getUsername() end) end
+        if u ~= nil and u ~= "" then return "u:" .. tostring(u) end
+    end
+    return k and tostring(k) or "?"
+end
 
 function P.declare(name, kind) if type(name) == "string" then P.kinds[name] = tostring(kind or "anyone") end end
 -- per-name checks for window buttons (ALifeRemote.expose -> "mcall") and reads ("mread"). check(player, args): args is
@@ -79,9 +87,10 @@ function P.gate(player, name, rate)
     sweep(now)
     local who = keyOf(player)
     local f = fails[who]
-    if f ~= nil and f.till ~= nil then
-        if now < f.till then P.metrics.ignored = P.metrics.ignored + 1; return false end
-        fails[who] = nil
+    local fe = f ~= nil and f[name] or nil
+    if fe ~= nil and fe.till ~= nil then -- only this command name is ignored for this sender, not every command
+        if now < fe.till then P.metrics.ignored = P.metrics.ignored + 1; return false end
+        fe.till = nil; fe.n = 0; fe.from = now
     end
     rate = type(rate) == "table" and rate or (P.READ_NAMES[name] and P.RATE_READ or P.RATE)
     local mine = buckets[who]
@@ -103,16 +112,27 @@ function P.failed(player, name, e)
     P.metrics.failed = P.metrics.failed + 1
     local now = nowMs()
     local who = player ~= nil and keyOf(player) or "?"
+    name = tostring(name)
     local f = fails[who]
-    if f == nil or now - f.from > P.FAIL_WINDOW_MS then f = { from = now, n = 0, logged = {} }; fails[who] = f end
-    f.n = f.n + 1
-    if not f.logged[name] then
-        f.logged[name] = true
-        print("[ALifePolicy] '" .. tostring(name) .. "' failed on input from " .. who .. " (the handler stays on for everyone): " .. tostring(e))
+    if f == nil then f = {}; fails[who] = f end
+    local fe = f[name]
+    if fe == nil then fe = { from = now, n = 0, sup = 0, logAt = nil }; f[name] = fe end
+    if now - fe.from > P.FAIL_WINDOW_MS then fe.from = now; fe.n = 0 end
+    fe.n = fe.n + 1
+    -- log: the first error per sender and command name in full, then at most one summary line a minute
+    if fe.logAt == nil then
+        fe.logAt = now
+        print("[ALifePolicy] '" .. name .. "' failed on input from " .. who .. " (the handler stays on for everyone): " .. tostring(e))
+    else
+        fe.sup = fe.sup + 1
+        if now - fe.logAt >= 60000 then
+            print("[ALifePolicy] '" .. name .. "' failed " .. fe.sup .. " more times on input from " .. who .. " in the last minute")
+            fe.logAt = now; fe.sup = 0
+        end
     end
-    if f.n >= P.FAIL_LIMIT and f.till == nil then
-        f.till = now + P.IGNORE_MS
-        print("[ALifePolicy] " .. who .. " sent " .. f.n .. " broken commands in a minute; ignoring them for " .. math.floor(P.IGNORE_MS / 1000) .. " s")
+    if fe.n >= P.FAIL_LIMIT and fe.till == nil then
+        fe.till = now + P.IGNORE_MS
+        print("[ALifePolicy] " .. who .. " sent " .. fe.n .. " broken '" .. name .. "' commands in a minute; ignoring that command from them for " .. math.floor(P.IGNORE_MS / 1000) .. " s")
     end
 end
 -- one action per player per name every ms (audit H6 / L1: reputation, capture and deal buttons). MP server only.

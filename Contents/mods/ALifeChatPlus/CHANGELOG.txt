@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- One error in a button or reply no longer switches that feature off until you restart the game.
 - NPCs on upper floors and roofs no longer walk off the edge.
 - Bug reports still send using the link in the mod's bridge folder.
 - Dec 12 2026: The mod no longer ships a bug-report address in its files.

@@ -3383,10 +3383,6 @@ function P.install()
         P.installed.downedTurn = true
         log("wrapped Speech.mayTurn (downed bodies never turn on the spot)")
     end
-    if not P.installed.calmdown and type(pa.CalmDown) == "table" then
-        if pa.CalmDown.plead == nil then pa.CalmDown.plead = P.plead end
-        P.installed.calmdown = true
-    end
     local Talk = pa.Talk
     if not P.installed.walk and fn(Talk, "walkWith") then
         P.orig.walkWith = Talk.walkWith

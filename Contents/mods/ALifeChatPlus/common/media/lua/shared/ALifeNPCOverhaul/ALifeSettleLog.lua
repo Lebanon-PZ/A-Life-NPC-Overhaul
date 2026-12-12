@@ -140,12 +140,14 @@ function A.foundPass(scan, st, h, day)
         local g = scan.groups[gid]
         if g then
             groups = groups + 1
-            if st.tried[gid] == day then tried = tried + 1 end
+            local gk = g.key or gid -- Fix 2: stable group key
+            if st.tried[gk] == day then tried = tried + 1 end
             local ok = true
             for _, r in ipairs(g.members) do if not M.nbEligible(r) then ok = false; break end end
             if ok then
                 eligible = eligible + 1
-                if h - (tonumber(st.seen[gid]) or h) >= M.nbCfg.minAgeH then old = old + 1 end
+                local age = fn(M, "stGroupAge") and M.stGroupAge(g.members, h) or (h - (tonumber(st.seen[gid]) or h))
+                if age >= M.nbCfg.minAgeH then old = old + 1 end
             end
         end
     end
@@ -251,6 +253,7 @@ function A.report(h)
     end
     local c = A.capInfo()
     print(TAG .. " report cap " .. capText(c) .. " capOurs=" .. c.capOurs .. " capALife=" .. tostring(c.capALife))
+    if fn(M, "stReport") then print(TAG .. " report " .. M.stReport()) end -- Fix 2
     return #list
 end
 

@@ -89,6 +89,7 @@ M.sandboxMap = {
     { k = "AirportFlights", set = "airportFlights" }, { k = "AirportAbductions", set = "airportAbductions" }, -- 0.6.12
     { k = "NpcBaseRate", set = "npcBaseRate" },
     { k = "SettleLog", set = "settleLog" }, -- settlement Fix 1: [ALifeSettle] lines in console.txt
+    { k = "SettleOwnNatural", set = "settleOwnNatural" }, -- settlement Fix 2: our own natural mark
     { k = "NpcBuild", set = "npcBuild" },
     { k = "Settlers", set = "settlers" },
     { k = "WalkOutAt", cfg = "dynCfg", field = "walkOut", lo = 30, hi = 100 },

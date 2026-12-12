@@ -374,6 +374,8 @@ function M.sbInstall()
                 mem.nbSeeded = true
                 M.sbStats.renderTagged = M.sbStats.renderTagged + 1
             end
+        elseif type(mem) == "table" and type(squad) == "table" and squad.nbHavenId == nil and M.nbOn() and M.stRestoreMemory then
+            pcall(M.stRestoreMemory, squad, index, mem) -- Fix 2: crew of a base we did not seed (never writes the ledger here)
         end
         return mem
     end end)
@@ -555,7 +557,7 @@ function M.sbFindGroup(site, px, py)
             for _, r in ipairs(g.members) do
                 local m = type(r.memory) == "table" and r.memory or {}
                 local wp = r.worldPosition
-                if not M.nbEligible(r) or r.lifecycle ~= "dormant" or m.squadId ~= nil or type(wp) ~= "table" or not tonumber(wp.x)
+                if not M.nbEligible(r) or r.lifecycle ~= "dormant" or (M.stSquad and M.stSquad(r) ~= nil or (not M.stSquad and m.squadId ~= nil)) or type(wp) ~= "table" or not tonumber(wp.x)
  then ok = false; break end
                 local sh = nil
                 pcall(function() sh = PA().Talk.shellFor(tostring(r.uid)) end)

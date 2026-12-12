@@ -220,7 +220,9 @@ end
 -- every frame, only for the short list of A-Life people above ground
 function L.frame()
     if not L.on() or ALifeSide.client() then return end
-    if next(L.up) == nil then return end
+    local any = false -- Kahlua has no next(): plain loop, stops at the first entry
+    for _ in pairs(L.up) do any = true; break end
+    if not any then return end
     local cell = getCell()
     if cell == nil then return end
     local now = nowMs()

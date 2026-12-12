@@ -316,13 +316,15 @@ end
 -- one OnTick handler sends each marked table once. 100 changes in one tick = one transmit. Only the server sends
 -- (single player and MP clients: nothing to do, as before). With no OnTick to hook, it sends at once.
 S.txPending = S.txPending or {}
+-- Kahlua has no next(): first key / empty check by a plain loop that stops at the first entry
+local function firstKey(t) for k in pairs(t) do return k end return nil end
 function S.transmitFlush()
     local p = S.txPending
-    local name = next(p)
+    local name = firstKey(p)
     while name ~= nil do
         p[name] = nil
         if type(ModData) == "table" and type(ModData.transmit) == "function" then pcall(ModData.transmit, name) end
-        name = next(p)
+        name = firstKey(p)
     end
 end
 function S.transmitSoon(name)
@@ -331,7 +333,7 @@ function S.transmitSoon(name)
         local tick = type(Events) == "table" and type(Events.OnTick) == "table" and Events.OnTick or nil
         if tick ~= nil and type(tick.Add) == "function" then
             S.txHooked = true
-            tick.Add(function() if next(S.txPending) ~= nil then S.transmitFlush() end end)
+            tick.Add(function() if firstKey(S.txPending) ~= nil then S.transmitFlush() end end)
         else
             if type(ModData) == "table" and type(ModData.transmit) == "function" then pcall(ModData.transmit, name) end
             return true

@@ -63,6 +63,9 @@ local function toast(text, bad)
     if p and HaloTextHelper and fn(HaloTextHelper, "addText") then pcall(HaloTextHelper.addText, p, text) end
 end
 U.stats = U.stats or { placed = 0, removed = 0, erased = 0, passes = 0, clicks = 0 }
+U.stats.failed = U.stats.failed or 0
+U.retry = U.retry or {}   -- id -> adds that did not land since the map opened (3 tries, then it waits for the next open)
+U.ADDS_PER_PASS = 20
 
 ----------------------------------------------------------------------------------------------------------------
 -- the hands (pens) and stamps
@@ -104,37 +107,69 @@ local function symbols()
     pcall(function() sym = map.mapAPI:getSymbolsAPIv2() end)
     return sym, map
 end
--- find one of our symbols: kind "t" (text) / "s" (stamp), by its text or symbol id and its spot
-local function findSym(sym, kind, key, x, y)
-    local idx = nil
+-- One walk over the map's symbols per pass: text -> { {i, x, y} }, stamp id -> { {i, x, y} }. Looking a mark up is then a
+-- table read. Removing a symbol shifts the indexes after it, so a removal drops the table and the next lookup walks again.
+local inPass, curIdx = false, nil
+local function indexSyms(sym)
+    local idx = { t = {}, s = {} }
     pcall(function()
-        for i = sym:getSymbolCount() - 1, 0, -1 do
+        for i = 0, sym:getSymbolCount() - 1 do
             local s = sym:getSymbolByIndex(i)
-            if s ~= nil and math.abs(s:getWorldX() - x) < 1 and math.abs(s:getWorldY() - y) < 1 then
-                if kind == "t" and s:isText() and s:getUntranslatedText() == key then idx = i; return end
-                if kind == "s" and not s:isText() and s:getSymbolID() == key then idx = i; return end
+            if s ~= nil then
+                local key, bucket = nil, nil
+                if s:isText() then key, bucket = s:getUntranslatedText(), idx.t else key, bucket = s:getSymbolID(), idx.s end
+                if key ~= nil then
+                    local l = bucket[key]
+                    if l == nil then l = {}; bucket[key] = l end
+                    l[#l + 1] = { i = i, x = s:getWorldX(), y = s:getWorldY() }
+                end
             end
         end
     end)
     return idx
 end
-local function removeSpec(sym, p)
+-- find one of our symbols: kind "t" (text) / "s" (stamp), by its text or symbol id and its spot (the last one wins)
+local function findSym(sym, kind, key, x, y)
+    if key == nil then return nil end
+    if curIdx == nil then curIdx = indexSyms(sym) end
+    local l = (kind == "t" and curIdx.t or curIdx.s)[key]
+    if l == nil then return nil end
+    for j = #l, 1, -1 do
+        local e = l[j]
+        if math.abs(e.x - x) < 1 and math.abs(e.y - y) < 1 then return e.i end
+    end
+    return nil
+end
+-- take one placed mark off the map. With a bag, only collects the symbol indexes (one batch removal later, one re-walk).
+local function removeSpec(sym, p, bag)
     if type(p) ~= "table" or not tonumber(p.x) then return end
     for _, part in ipairs({ { "t", p.t1 }, { "t", p.t2 }, { "s", p.tex }, { "t", p.cl } }) do
         if part[2] then
             local i = findSym(sym, part[1], part[2], p.x, p.y)
-            if i ~= nil then pcall(function() sym:removeSymbolByIndex(i) end); U.stats.removed = U.stats.removed + 1 end
+            if i ~= nil then
+                if bag then bag[i] = true else pcall(function() sym:removeSymbolByIndex(i) end); U.stats.removed = U.stats.removed + 1; curIdx = nil end
+            end
         end
     end
+    if not bag then curIdx = nil end
+end
+local function flushRemoves(sym, bag)
+    local list = {}
+    for i in pairs(bag) do list[#list + 1] = i end
+    if #list == 0 then return end
+    table.sort(list, function(a, b) return a > b end)
+    for _, i in ipairs(list) do pcall(function() sym:removeSymbolByIndex(i) end); U.stats.removed = U.stats.removed + 1 end
+    curIdx = nil
 end
 local function layerOf(sym, ink)
     local l = nil
     pcall(function() l = sym:getDefaultTextLayerID() end)
     return l
 end
+-- true only when the call worked and a symbol came back; the error text otherwise
 local function addText(sym, text, layer, x, y, rgb, a, scale, ax, ay, minZ, maxZ)
     local s = nil
-    pcall(function()
+    local ok, err = pcall(function()
         s = layer and sym:addUntranslatedText(text, layer, x, y) or sym:addUntranslatedText(text, nil, x, y)
         s:setRGBA(rgb[1], rgb[2], rgb[3], a)
         s:setAnchor(ax, ay)
@@ -142,31 +177,66 @@ local function addText(sym, text, layer, x, y, rgb, a, scale, ax, ay, minZ, maxZ
         if minZ and minZ > 0 then s:setMinZoom(minZ) end
         if maxZ and maxZ > 0 then s:setMaxZoom(maxZ) end
     end)
-    return s ~= nil
+    if ok and s ~= nil then return true end
+    return false, ok and "no symbol came back" or tostring(err)
 end
+-- true only when every part (texture, texts) landed. A part that fails takes back what this call already added (new
+-- symbols are appended, so everything past the old count is ours). Text already on the map at the spot is reused.
 local function addSpec(sym, p)
+    if (U.debugFailAdds or 0) > 0 then U.debugFailAdds = U.debugFailAdds - 1; return false, "debug: add failed on purpose" end
     local sz = tonumber(p.sz) or 1
-    local scale = ISMap.SCALE * (tonumber(setting("wlMarkScale", 100)) or 100) / 100 * sz
+    local base = 1
+    pcall(function() base = tonumber(ISMap.SCALE) or 1 end)
+    local scale = base * (tonumber(setting("wlMarkScale", 100)) or 100) / 100 * sz
     local rgb = p.rgb or U.INK[p.ink] or U.INK.you
     local d = tonumber(p.d) or 0   -- stacked: how far down (in lines of base text) this mark is written from the spot
     local a = p.alpha or 1
     local layer = layerOf(sym, p.ink)
     local minZ = tonumber(p.minZ) or 0
     local detail = tonumber(setting("wlDetailZoom", 0)) or 0
+    if findSym(sym, "t", p.t1, p.x, p.y) ~= nil and (p.t2 == nil or findSym(sym, "t", p.t2, p.x, p.y) ~= nil)
+        and (p.cl == nil or findSym(sym, "t", p.cl, p.x, p.y) ~= nil) and (p.tex == nil or findSym(sym, "s", p.tex, p.x, p.y) ~= nil) then
+        return true -- already there
+    end
+    local n0 = 0
+    pcall(function() n0 = sym:getSymbolCount() end)
+    local function fail(err)
+        pcall(function() for i = sym:getSymbolCount() - 1, n0, -1 do sym:removeSymbolByIndex(i) end end)
+        curIdx = nil
+        return false, err
+    end
     if p.tex then
-        pcall(function()
-            local s = sym:addTexture(p.tex, p.x, p.y)
-            s:setRGBA(rgb[1], rgb[2], rgb[3], a)
-            s:setAnchor(1.0, 0.5 - d / math.max(0.5, sz * 1.2))
-            s:setScale(scale)
-            if minZ > 0 then s:setMinZoom(minZ) end
+        local ts = nil
+        local ok, err = pcall(function()
+            ts = sym:addTexture(p.tex, p.x, p.y)
+            ts:setRGBA(rgb[1], rgb[2], rgb[3], a)
+            ts:setAnchor(1.0, 0.5 - d / math.max(0.5, sz * 1.2))
+            ts:setScale(scale)
+            if minZ > 0 then ts:setMinZoom(minZ) end
         end)
+        if not ok or ts == nil then return fail(ok and "no texture came back" or tostring(err)) end
     end
     -- anchors are fractions of the text's own height: moving a text down d lines moves its anchor up d / height
-    addText(sym, p.t1, layer, p.x, p.y, rgb, a, scale, 0.0, 1.0 - d / sz, minZ, nil)
-    if p.t2 then addText(sym, p.t2, layer, p.x, p.y, rgb, a * 0.85, scale * 0.8, 0.0, 0.0 - d / (0.8 * sz), math.max(minZ, detail), nil) end
-    if p.cl then addText(sym, p.cl, layer, p.x, p.y, U.INK.you, 1, scale, 0.5, 0.5, nil, tonumber(p.clZ)) end
-    U.stats.placed = U.stats.placed + 1
+    local ok, err = addText(sym, p.t1, layer, p.x, p.y, rgb, a, scale, 0.0, 1.0 - d / sz, minZ, nil)
+    if not ok then return fail(err) end
+    if p.t2 then
+        ok, err = addText(sym, p.t2, layer, p.x, p.y, rgb, a * 0.85, scale * 0.8, 0.0, 0.0 - d / (0.8 * sz), math.max(minZ, detail), nil)
+        if not ok then return fail(err) end
+    end
+    if p.cl then
+        ok, err = addText(sym, p.cl, layer, p.x, p.y, U.INK.you, 1, scale, 0.5, 0.5, nil, tonumber(p.clZ))
+        if not ok then return fail(err) end
+    end
+    -- the new symbols are at the end: the lookup table (if any) learns them without a re-walk
+    if curIdx ~= nil then
+        local function add(bucket, key, i) if key ~= nil then local l = bucket[key]; if l == nil then l = {}; bucket[key] = l end; l[#l + 1] = { i = i, x = p.x, y = p.y } end end
+        local i = n0
+        if p.tex then add(curIdx.s, p.tex, i); i = i + 1 end
+        add(curIdx.t, p.t1, i); i = i + 1
+        if p.t2 then add(curIdx.t, p.t2, i); i = i + 1 end
+        if p.cl then add(curIdx.t, p.cl, i) end
+    end
+    return true
 end
 local function specOf(m)
     local old = string.find(tostring(m.a), "week", 1, true) or string.find(tostring(m.a), "long", 1, true)
@@ -253,7 +323,7 @@ function U.stack(want, list, map)
     return out
 end
 -- one pass: our marks match what you know (adds, updates, takes off, notices what you rubbed off)
-function U.sync(force)
+local function syncPass(force)
     local sym, map = symbols()
     if sym == nil or not on() then return 0 end
     local now = nowMs()
@@ -262,6 +332,15 @@ function U.sync(force)
     U.stats.passes = U.stats.passes + 1
     local marks = view("wlMarks", {})
     local placed = U.placed()
+    -- one-time (per session) migration of rows saved before marks were checked: counted as landed only if the symbol is there
+    if force and not U.migrated then
+        U.migrated = true
+        for id, p in pairs(placed) do
+            if not p.erased and p.landed == nil then
+                if findSym(sym, "t", p.t1, p.x, p.y) ~= nil then p.landed = true else placed[id] = nil end
+            end
+        end
+    end
     local want = {}
     local list = {}
     for _, m in ipairs(marks) do
@@ -296,34 +375,64 @@ function U.sync(force)
     end
     local down = U.stack(want, list, map)
     for id, p in pairs(want) do p.d = down[id] or 0 end
-    -- off: gone, filtered, or no longer known
+    -- off: gone, filtered, or no longer known (symbols collected, then taken off in one batch)
+    local bag = {}
     for id, p in pairs(placed) do
-        if want[id] == nil and not p.erased then removeSpec(sym, p); placed[id] = nil end
+        if want[id] == nil and not p.erased then removeSpec(sym, p, bag); placed[id] = nil end
         if p.erased and want[id] == nil then placed[id] = nil end
     end
-    -- on / changed / rubbed off
+    flushRemoves(sym, bag)
+    -- on / changed / rubbed off. A mark counts as placed only when it landed; one that did not is tried again on later
+    -- passes (3 tries per map open), and it is never read as "the player rubbed it off".
     local seen = {}
+    local adds, failedNow, firstErr = 0, 0, nil
+    local alive = true
+    local function tryAdd(id, p)
+        if (U.retry[id] or 0) >= 3 then return false end
+        if adds >= U.ADDS_PER_PASS then return false end
+        adds = adds + 1
+        local ok, err = addSpec(sym, p)
+        if ok then
+            p.landed = true
+            placed[id] = p
+            U.stats.placed = U.stats.placed + 1
+            U.retry[id] = nil
+            return true
+        end
+        placed[id] = nil
+        U.stats.failed = U.stats.failed + 1
+        U.retry[id] = (U.retry[id] or 0) + 1
+        failedNow = failedNow + 1
+        if firstErr == nil then firstErr = tostring(err) end
+        return false
+    end
     for id, p in pairs(want) do
+        -- the map closed mid-pass: stop here, what landed stays
+        local up = false
+        pcall(function() up = ISWorldMap_instance == map and map.mapAPI ~= nil and (map.isVisible == nil or map:isVisible()) end)
+        if not up then alive = false; break end
         local old = placed[id]
         if old and old.erased then
             if tonumber(old.erased) ~= tonumber(p.v) then placed[id] = nil; old = nil end
         end
         if old and not old.erased then
             if sameSpec(old, p) then
-                if findSym(sym, "t", old.t1, old.x, old.y) == nil then
+                if old.landed ~= true then
+                    -- a row from before marks were checked: only a symbol that is really there counts
+                    if findSym(sym, "t", old.t1, old.x, old.y) ~= nil then old.landed = true else placed[id] = nil end
+                elseif findSym(sym, "t", old.t1, old.x, old.y) == nil then
                     removeSpec(sym, old)
                     placed[id] = { erased = p.v }
                     U.stats.erased = U.stats.erased + 1
                     send("wlErased", { id = id, v = p.v })
                 end
-            else
+            elseif adds < U.ADDS_PER_PASS and (U.retry[id] or 0) < 3 then
                 removeSpec(sym, old)
-                addSpec(sym, p)
-                placed[id] = p
+                placed[id] = nil
+                tryAdd(id, p)
             end
         elseif old == nil then
-            addSpec(sym, p)
-            placed[id] = p
+            tryAdd(id, p)
         end
         -- seen: on screen now
         if map and placed[id] and not placed[id].erased then
@@ -337,7 +446,23 @@ function U.sync(force)
         for i = 1, math.min(38, #seen) do args["i" .. i] = seen[i] end
         send("wlSeen", args)
     end
+    -- one log line per map open, only when something failed
+    if failedNow > 0 then
+        U.openFailed = (U.openFailed or 0) + failedNow
+        if not U.openLogged then
+            U.openLogged = true
+            print(TAG .. " " .. failedNow .. " marks did not land (first error: " .. tostring(firstErr) .. ")")
+        end
+    end
     return #list
+end
+-- the pass runs with one lookup table over the map's symbols; it is dropped when the pass ends, however it ends
+function U.sync(force)
+    inPass, curIdx = true, nil
+    local ok, r = pcall(syncPass, force)
+    inPass, curIdx = false, nil
+    if not ok then error(r, 0) end
+    return r
 end
 -- the mark under the mouse: its fact row
 function U.hit(map, x, y)
@@ -428,6 +553,7 @@ function U.hookMap()
     local show = ISWorldMap.ShowWorldMap
     ISWorldMap.ShowWorldMap = function(...)
         local r = show(...)
+        U.retry, U.openLogged, U.openFailed = {}, nil, nil -- a map open: three fresh tries for every mark, one log line again
         pcall(U.sync, true)
         return r
     end

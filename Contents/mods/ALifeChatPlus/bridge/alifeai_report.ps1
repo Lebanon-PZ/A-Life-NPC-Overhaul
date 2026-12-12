@@ -5,9 +5,10 @@
 # If enabled, this sends that file + the end of console.txt to a Discord webhook: a short message and two attachments.
 # Windows user name and home folder become <user> / <home> first. At most max_per_day a day, and only when the list
 # of features that turned off changed since the last report. Audit H2/M5: the report address is never shipped with
-# the mod and never read from the game-written alifeai_report.txt (any mod can write that file). It comes only from
-# this PC's own settings: the ALIFE_REPORT_URL environment variable, else the first line of
-# %APPDATA%\ALifeNPCOverhaul\report_url.txt. Neither set = nothing is sent (state "nourl").
+# the mod and never read from the game-written alifeai_report.txt (any mod can write that file); url= in
+# alifeai_report.txt is ignored. The address comes from, in this order: 1) the ALIFE_REPORT_URL environment variable,
+# 2) the first line of %APPDATA%\ALifeNPCOverhaul\report_url.txt, 3) the first line of bridge\report_url.txt in the
+# mod folder. None set = nothing is sent (state "nourl").
 
 function Rep-Cfg([string]$path) {
   $cfg = @{}
@@ -62,10 +63,13 @@ function Rep-Confirm([string]$what) {
   } catch { return $false }
 }
 function Rep-Url($cfg, [string]$bridgeDir) {
-  # $cfg and $bridgeDir are kept for callers; neither can choose the address any more (audit H2/M5)
+  # $cfg is kept for callers and is never read for the address (audit H2/M5); $bridgeDir is only used for the last-resort file
   $u = [string]$env:ALIFE_REPORT_URL
   if (-not $u -and $env:APPDATA) {
     try { $u = [string](Get-Content -LiteralPath (Join-Path (Join-Path $env:APPDATA "ALifeNPCOverhaul") "report_url.txt") -TotalCount 1 -Encoding UTF8) } catch { $u = "" }
+  }
+  if (-not $u -and $bridgeDir) {
+    try { $u = [string](Get-Content -LiteralPath (Join-Path $bridgeDir "report_url.txt") -TotalCount 1 -Encoding UTF8) } catch { $u = "" }
   }
   if (-not $u) { return "" }
   $u = $u.Trim()

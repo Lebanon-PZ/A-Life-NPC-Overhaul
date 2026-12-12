@@ -24,6 +24,7 @@ require "ALifeNPCOverhaul/AA_Side"
 local Events, ALifeHealth = ALifeSide.hooks("world", "ALifeLLMTalk_Bases") -- pre-1.0 MP: one side switch (docs/PLAN-MP.md)
 require "ALifeLLMTalk/ALifeLLMTalk_Main"
 require "ALifeNPCOverhaul/ALifeSettleLog" -- settlement Fix 1: [ALifeSettle] gate lines (no play change)
+require "ALifeNPCOverhaul/ALifeSettleKeys" -- settlement Fix 2: our own natural mark and a stable group key
 if type(ALifeLLMTalk) == "table" then ALifeLLMTalk._file = "Bases"; if ALifeLLMTalk.fileBegin then ALifeLLMTalk.fileBegin("Bases") end end
 local M = ALifeLLMTalk
 if type(M) ~= "table" then return end
@@ -456,7 +457,11 @@ function M.nbEligible(r)
         if ok and v == false then return false, "module" end
     end
     if m.havenId ~= nil then return false, "haven" end
-    if m.natural ~= true then return false, "not_natural" end
+    -- Fix 2: A-Life's flag, or our own mark (the flag is lost when A-Life rebuilds a squad)
+    local nat = m.natural == true
+    if not nat and M.stIsNatural then nat = M.stIsNatural(r, hours()) end
+    if not nat then return false, "not_natural" end
+    if M.stSquad and M.stSquad(r) == "busy" then return false, "busy" end
     if m.outpostId ~= nil or m.admin ~= nil or m.visit ~= nil or m.guest ~= nil or m.activityId == "hold" or m.garrisonPost ~= nil then
         return false, "busy"
     end
@@ -478,8 +483,10 @@ end
 function M.nbScan(force)
     local now = nowMs()
     if not force and M.nbScanCache and now - M.nbScanCache.at < 20000 then return M.nbScanCache end
-    local out = { at = now, groups = {}, order = {}, crews = {}, loners = {} }
+    local out = { at = now, groups = {}, order = {}, crews = {}, loners = {}, natFlag = 0, natMark = 0 }
     local reg = PA().ActorRegistry
+    local h0 = hours()
+    local mk = M.stMarks and M.stMarks() or nil
     if not fn(reg, "each") then M.nbScanCache = out; return out end
     M.nbStats.scans = M.nbStats.scans + 1
     pcall(reg.each, function(r)
@@ -489,7 +496,12 @@ function M.nbScan(force)
                 local c = out.crews[m.havenId] or {}
                 out.crews[m.havenId] = c
                 c[#c + 1] = r
-            elseif m.natural == true then
+                if mk and M.stNoteCrew then M.stNoteCrew(r, mk) end
+            elseif (m.natural == true) or (M.stIsNatural and M.stIsNatural(r, h0, mk)) then
+                if m.natural == true then
+                    out.natFlag = out.natFlag + 1
+                    if mk and M.stNoteNatural then M.stNoteNatural(r, h0, mk) end
+                else out.natMark = out.natMark + 1 end
                 local gid = m.groupId ~= nil and tostring(m.groupId) or ("solo:" .. tostring(r.uid))
                 local g = out.groups[gid]
                 if g == nil then g = { id = gid, members = {}, solo = m.groupId == nil }; out.groups[gid] = g; out.order[#out.order + 1] = gid end
@@ -501,6 +513,7 @@ function M.nbScan(force)
     table.sort(out.order)
     for _, gid in ipairs(out.order) do
         local g = out.groups[gid]
+        g.key = M.stGroupKey and M.stGroupKey(g.members) or gid -- Fix 2: from person keys, stable across squad rebuilds
         if #g.members == 1 then out.loners[#out.loners + 1] = g end
     end
     M.nbScanCache = out
@@ -948,8 +961,7 @@ function M.nbSettleScore(members, gid, h)
     if n >= 3 then s = s + 10; why[#why + 1] = n .. " of them" end
     if n >= 5 then s = s + 6 end
     if n == 1 then s = s - 8 end
-    local seen = tonumber(M.nbStore().seen[gid]) or h
-    local age = h - seen
+    local age = M.stGroupAge and M.stGroupAge(members, h) or (h - (tonumber(M.nbStore().seen[gid]) or h))
     if age >= 168 then s = s + 15; why[#why + 1] = "tired of the road"
     elseif age >= 72 then s = s + 8; why[#why + 1] = "worn out from moving" end
     if hurt > 0 then s = s + math.min(16, hurt * 8); why[#why + 1] = "wounded who need rest" end
@@ -1005,7 +1017,7 @@ function M.nbFoundTick(h)
     M.nbSync(scan)
     local st = M.nbStore()
     local day = math.floor(h / 24)
-    for _, gid in ipairs(scan.order) do if st.seen[gid] == nil then st.seen[gid] = h end end
+    if M.stDaily and st.stDay ~= day then st.stDay = day; pcall(M.stDaily, h) end -- Fix 2: once a game day
     if settleOn() then pcall(ALifeSettle.foundPass, scan, st, h, day) end -- at most once a game hour
     if #M.nbActive() >= M.nbCap() then
         if settleOn() then pcall(ALifeSettle.foundCap) end -- every pass while full; prints on change / once a day
@@ -1019,7 +1031,8 @@ function M.nbFoundTick(h)
         M.nbFoundCursor = (M.nbFoundCursor % n) + 1
         local gid = scan.order[M.nbFoundCursor]
         local g = scan.groups[gid]
-        if g and st.tried[gid] ~= day then
+        local gk = g and g.key or gid -- Fix 2: the stable group key
+        if g and st.tried[gk] ~= day then
             local ok = true
             for _, r in ipairs(g.members) do
                 local okE, whyE = M.nbEligible(r)
@@ -1027,22 +1040,22 @@ function M.nbFoundTick(h)
                     ok = false
                     if settleOn() then
                         local sig = "eligible " .. tostring(type(r) == "table" and r.uid or r) .. ":" .. tostring(whyE) -- name looked up only when it prints
-                        if ALifeSettle.would("found", gid, false, sig) then local okN, nm = pcall(firstOf, r); settleSay("found", gid, false, "eligible " .. tostring(okN and nm or "?") .. ":" .. tostring(whyE), sig) end
+                        if ALifeSettle.would("found", gk, false, sig) then local okN, nm = pcall(firstOf, r); settleSay("found", gk, false, "eligible " .. tostring(okN and nm or "?") .. ":" .. tostring(whyE), sig) end
                     end
                     break
                 end
             end
-            local age = h - (tonumber(st.seen[gid]) or h)
+            local age = M.stGroupAge and M.stGroupAge(g.members, h) or (h - (tonumber(st.seen[gid]) or h))
             if ok and age < M.nbCfg.minAgeH and settleOn() then
-                settleSay("found", gid, false, "age " .. ALifeSettle.r1(age) .. "h/" .. tostring(M.nbCfg.minAgeH) .. "h", "age")
+                settleSay("found", gk, false, "age " .. ALifeSettle.r1(age) .. "h/" .. tostring(M.nbCfg.minAgeH) .. "h", "age")
             end
             if ok and age >= M.nbCfg.minAgeH then
                 looked = looked + 1
-                st.tried[gid] = day
+                st.tried[gk] = day
                 M.nbStats.considered = M.nbStats.considered + 1
                 local score, why = M.nbSettleScore(g.members, gid, h)
-                local roll = hash(gid .. "#settle#" .. day) % 100
-                M.nbLastDecision = { gid = gid, score = score, roll = roll, why = why, h = h }
+                local roll = hash(gk .. "#settle#" .. day) % 100
+                M.nbLastDecision = { gid = gk, score = score, roll = roll, why = why, h = h }
                 if score >= 10 and roll < score then
                     local wp = g.members[1].worldPosition
                     if type(wp) == "table" then
@@ -1051,11 +1064,12 @@ function M.nbFoundTick(h)
                         local c, refused, ranked = M.nbChooseHouse({ x = wp.x, y = wp.y }, #g.members, h, lean)
                         M.nbLastDecision.refused = refused
                         if c then
-                            local haven, b = M.nbCreate(gid, g.members, c, h, table.concat(why, ", "))
+                            local haven, b = M.nbCreate(gk, g.members, c, h, table.concat(why, ", "))
                             M.nbLastDecision.founded = haven.id
-                            log("founded " .. b.name .. " (" .. haven.id .. ") for " .. gid .. " score " .. score .. " roll " .. roll
+                            if M.stQueueSquads then pcall(M.stQueueSquads, g.members, haven.id, h) end -- Fix 2: squads of squad members get tagged
+                            log("founded " .. b.name .. " (" .. haven.id .. ") for " .. gk .. " score " .. score .. " roll " .. roll
                                 .. " house " .. tostring(c.score) .. ": " .. table.concat(c.why or {}, ", "))
-                            settleSay("found", gid, true, "founded " .. tostring(b.name) .. " (" .. tostring(haven.id) .. ") score=" .. score .. " roll=" .. roll)
+                            settleSay("found", gk, true, "founded " .. tostring(b.name) .. " (" .. tostring(haven.id) .. ") score=" .. score .. " roll=" .. roll)
                             M.nbScanCache = nil
                             return 1
                         end
@@ -1065,13 +1079,13 @@ function M.nbFoundTick(h)
                             for k, v in pairs(type(refused) == "table" and refused or {}) do keys[#keys + 1] = k; n = n + (tonumber(v) or 0) end
                             table.sort(keys, function(a, b2) return tostring(a) < tostring(b2) end)
                             for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. ":" .. tostring(refused[k]) end
-                            settleSay("found", gid, false, "site candidates=" .. n .. " usable=" .. #(ranked or {}) .. " refused=" .. (#parts > 0 and table.concat(parts, ",") or "none"))
+                            settleSay("found", gk, false, "site candidates=" .. n .. " usable=" .. #(ranked or {}) .. " refused=" .. (#parts > 0 and table.concat(parts, ",") or "none"))
                         end
                     elseif settleOn() then
-                        settleSay("found", gid, false, "site no position")
+                        settleSay("found", gk, false, "site no position")
                     end
                 elseif settleOn() then
-                    settleSay("found", gid, false, "roll score=" .. tostring(score) .. " roll=" .. roll .. " (" .. table.concat(type(why) == "table" and why or {}, ", ") .. ")")
+                    settleSay("found", gk, false, "roll score=" .. tostring(score) .. " roll=" .. roll .. " (" .. table.concat(type(why) == "table" and why or {}, ", ") .. ")")
                 end
             end
         end
@@ -1389,7 +1403,7 @@ function M.nbSimBase(b, h, scan, force)
         if x and inside(b.bounds, x, y, M.nbCfg.homeTiles) then home = home + 1
         elseif r.virtual then
             if far and M.sbBringHome and M.sbBringHome(r, b, depot, h) == true then home = home + 1 end
-        elseif sh == nil and r.lifecycle == "dormant" and far and m.squadId == nil and m.activityId ~= "hold" and fn(reg, "update")
+        elseif sh == nil and r.lifecycle == "dormant" and far and (M.stSquad and M.stSquad(r) == nil or (not M.stSquad and m.squadId == nil)) and m.activityId ~= "hold" and fn(reg, "update")
                 and m.alcpRun == nil and not (M.lvIsAway and M.lvIsAway(r.uid)) then -- pre-1.0: people on the road (runs, war parties) stay on the road
             local ok = pcall(reg.update, r.uid, r.revision, function(entry)
                 entry.worldPosition = { x = depot.x + (hash(r.uid) % 3) - 1, y = depot.y + (hash(r.uid .. "y") % 3) - 1, z = depot.z or 0 }

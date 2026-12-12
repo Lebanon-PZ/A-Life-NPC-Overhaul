@@ -638,6 +638,14 @@ option ALifeChatPlus.SettleLog
 	translation = ALifeChatPlus_SettleLog,
 }
 
+option ALifeChatPlus.SettleOwnNatural
+{
+	type = boolean,
+	default = true,
+	page = ALifeChatPlus_Factions,
+	translation = ALifeChatPlus_SettleOwnNatural,
+}
+
 option ALifeChatPlus.NpcBuild
 {
 	type = boolean,

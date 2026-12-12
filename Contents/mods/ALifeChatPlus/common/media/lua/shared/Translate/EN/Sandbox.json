@@ -168,6 +168,8 @@
   "Sandbox_ALifeChatPlus_NpcBaseRate_tooltip": "How often NPC groups set up new bases. 100 = normal. Lower: 0 = no new bases. Higher: 300 = three times as many.",
   "Sandbox_ALifeChatPlus_SettleLog": "Settlement log (console.txt)",
   "Sandbox_ALifeChatPlus_SettleLog_tooltip": "Writes [ALifeSettle] lines to console.txt saying why groups do or don't settle into bases, take people in or send outposts, and a short report on every base once a game day. Changes nothing in play. Turn it off when you're done testing.",
+  "Sandbox_ALifeChatPlus_SettleOwnNatural": "Keep our own record of natural groups",
+  "Sandbox_ALifeChatPlus_SettleOwnNatural_tooltip": "A-Life forgets which groups are wandering natural people when it rebuilds a squad. With this on, the mod keeps its own record so those groups can still settle into bases. On an existing save use the in-game settings row.",
   "Sandbox_ALifeChatPlus_NpcBuild": "NPC bases build",
   "Sandbox_ALifeChatPlus_NpcBuild_tooltip": "They chop, saw, salvage doors and raise walls with real tools and materials.",
   "Sandbox_ALifeChatPlus_AirportFaction": "Airport faction",

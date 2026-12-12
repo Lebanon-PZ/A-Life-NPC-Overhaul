@@ -97,6 +97,26 @@ V.J = J
 function V.log(msg) if fn(ALifeHealth, "note") then ALifeHealth.note(TAG, msg) end end
 function V.hours() local h = 0; pcall(function() h = getGameTime():getWorldAgeHours() end); return tonumber(h) or 0 end
 function V.ms() local n = 0; pcall(function() n = getTimestampMs() end); return n end
+-- real seconds at this world's day length -> game hours (GameTime:getMinutesPerDay, the call ALifeTalkPatch.dayFactor already
+-- uses; the sandbox default, then 90, when it can't be read). At least 1 game minute. Questions run on game time, so a
+-- pause or a reload doesn't use up the player's answer time.
+function V.secToGameHours(sec)
+    local mpd = nil
+    pcall(function() mpd = tonumber(getGameTime():getMinutesPerDay()) end)
+    if mpd == nil or mpd <= 0 then pcall(function() mpd = tonumber(getSandboxOptions():getDayLengthMinutesDefault()) end) end
+    if mpd == nil or mpd <= 0 then mpd = 90 end
+    local h = (tonumber(sec) or 0) * 24 / (mpd * 60)
+    if h < 1 / 60 then h = 1 / 60 end
+    return h
+end
+function V.askUntilH() return V.hours() + V.secToGameHours(V.num("visitAskSec")) end
+-- has this open question run out (+ the 3 s grace, in game time)? An old save's question has untilMs and no untilH: it is
+-- still open, so it gets a fresh deadline instead of expiring.
+function V.askExpired(ask)
+    if type(ask) ~= "table" then return false end
+    if ask.untilH == nil then ask.untilH = V.askUntilH(); ask.untilMs = nil; return false end
+    return V.hours() > ask.untilH + V.secToGameHours(3)
+end
 function V.roll(n) if type(ZombRand) == "function" then return ZombRand(n) end return 0 end
 function V.pick(l) return l[V.roll(#l) + 1] end
 function V.chance(pct) return V.roll(100) < (tonumber(pct) or 0) end

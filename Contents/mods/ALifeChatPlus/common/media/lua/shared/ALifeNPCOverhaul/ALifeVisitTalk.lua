@@ -177,7 +177,7 @@ function V.ask(v, record, player, base, topic)
     v.nAsked = (v.nAsked or 0) + 1
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
-    v.q = { id = id, topic = topic, good = good, mid = mid or nil, untilMs = V.ms() + V.num("visitAskSec") * 1000, exile = (topic == "Rules" and v.exile) or nil,
+    v.q = { id = id, topic = topic, good = good, mid = mid or nil, untilH = V.askUntilH(), exile = (topic == "Rules" and v.exile) or nil,
         text = text, options = options }
     V.sendQ(v, record, player)
     V.say(v.uid, text, player)
@@ -188,7 +188,7 @@ function V.sendQ(v, record, player)
     if q == nil then return end
     local opts = {}
     for i, o in ipairs(q.options) do opts[i] = { id = o.id, label = o.label, tone = o.tone } end
-    q.untilMs = V.ms() + V.num("visitAskSec") * 1000
+    q.untilH, q.untilMs = V.askUntilH(), nil
     ALifeCmd.reply(player, "visitAskOpen", { id = q.id, uid = tostring(v.uid), name = V.name(record), topic = q.topic, kind = "callout",
         text = q.text, options = opts, seconds = V.num("visitAskSec"), autoOpen = true })
 end
@@ -290,7 +290,7 @@ end
 -- each game minute while visiting: a timed-out question, or a prompt
 V.tickers[#V.tickers + 1] = function(v, record, player, base, h)
     if v.q ~= nil then
-        if V.ms() > v.q.untilMs + 3000 then
+        if V.askExpired(v.q) then
             local id = v.q.id
             V.judge(v, record, player, "none")
             ALifeCmd.reply(player, "visitAskClose", { id = id })

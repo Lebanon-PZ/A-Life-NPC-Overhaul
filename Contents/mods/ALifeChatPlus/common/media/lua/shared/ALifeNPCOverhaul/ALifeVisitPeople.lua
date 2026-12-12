@@ -156,7 +156,7 @@ function V.askTerms(v, record, player, term)
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
     local text = V.TERM_ASK[term.kind]
     if term.kind == "comes" then text = string.format(text, term.whoName) end
-    v.termsAsk = { id = id, term = term, untilMs = V.ms() + V.num("visitAskSec") * 1000 }
+    v.termsAsk = { id = id, term = term, untilH = V.askUntilH() }
     v.termDone = true
     V.say(v.uid, text, player)
     ALifeCmd.reply(player, "visitAskOpen", { id = id, uid = tostring(v.uid), name = V.name(record), topic = "Terms", kind = "callout", text = text,
@@ -197,7 +197,7 @@ local oldIntercept = V.intercept
 V.intercept = function(v, how, record, player, base)
     if oldIntercept then local r = oldIntercept(v, how, record, player, base); if r ~= nil then return r end end
     if v.termsAsk ~= nil then
-        if V.ms() > v.termsAsk.untilMs + 3000 then V.termsAnswer(v, player, "no") end
+        if V.askExpired(v.termsAsk) then V.termsAnswer(v, player, "no") end
         return "terms"
     end
     if how == "join" then

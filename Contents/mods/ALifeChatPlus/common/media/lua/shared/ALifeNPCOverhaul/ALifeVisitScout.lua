@@ -141,7 +141,7 @@ function V.askSpot(v, record, player, why)
     if v.spotAsk ~= nil then return end
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
-    v.spotAsk = { id = id, untilMs = V.ms() + V.num("visitAskSec") * 1000 }
+    v.spotAsk = { id = id, untilH = V.askUntilH() }
     ALifeCmd.reply(player, "visitAskOpen", { id = id, uid = tostring(v.uid), name = V.name(record), topic = "Caught", kind = "callout",
         text = why, options = { { id = "go", label = "Let them go.", tone = "normal" }, { id = "hold", label = "Hold them.", tone = "important" },
             { id = "run", label = "Run them off.", tone = "risky" } }, seconds = V.num("visitAskSec"), autoOpen = true })
@@ -269,7 +269,7 @@ local oldIntercept = V.intercept
 V.intercept = function(v, how, record, player, base)
     if v.scout == nil then return oldIntercept and oldIntercept(v, how, record, player, base) or nil end
     if v.spotAsk ~= nil then
-        if V.ms() > v.spotAsk.untilMs + 3000 then V.spotAnswer(v, player, "go") end
+        if V.askExpired(v.spotAsk) then V.spotAnswer(v, player, "go") end
         return "spot"
     end
     local b = fn(ALifeLLMTalk, "nbOf") and ALifeLLMTalk.nbOf(v.scout.gid) or nil

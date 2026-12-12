@@ -335,6 +335,8 @@ function M.wmInstallJournal()
                 x = x - w
                 local b = ISButton:new(x, by, w, 24, c[1], self, c[2])
                 b:initialise(); b:instantiate(); self:addChild(b)
+                self.alcpWarBtns = self.alcpWarBtns or {}
+                self.alcpWarBtns[#self.alcpWarBtns + 1] = b
                 x = x - 6
             end
         end)

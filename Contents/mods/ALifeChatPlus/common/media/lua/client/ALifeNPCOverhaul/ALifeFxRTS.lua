@@ -37,13 +37,8 @@ X.rows, X.rowsAt = {}, -1e12
 function X.people(now)
     if now - X.rowsAt < 400 then return X.rows end
     X.rowsAt = now
-    local m = M()
-    local get = type(m) == "table" and (m.partyRows or m.partyData) or nil
     local out = {}
-    if type(get) == "function" then
-        local ok, rows = pcall(get, you())
-        for _, r in ipairs(ok and type(rows) == "table" and rows or {}) do if type(r) == "table" and r.uid then out[#out + 1] = r end end
-    end
+    for _, r in ipairs(K.party(now)) do if type(r) == "table" and r.uid then out[#out + 1] = r end end
     X.rows = out
     -- the selection loses anyone who's gone
     local live = {}

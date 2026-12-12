@@ -50,17 +50,11 @@ end
 
 -- client poll: often while something is up or someone is with you, rarely otherwise
 F.view, F.askAt, F.viewAt = nil, -1e12, -1e12
-local function partyUp()
-    local M = ALifeLLMTalk
-    local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
-    if type(get) ~= "function" then return false end
-    local ok, rows = pcall(get, ALifeSide.you())
-    return ok and type(rows) == "table" and #rows > 0
-end
 function F.poll(now)
+    local age = now - F.askAt
+    if age < 500 then return F.view end -- every frame ends here: nothing else may run before it
     local busy = F.view ~= nil and ((F.view.zb or "") ~= "" or (F.view.pb or "") ~= "")
-    local gap = (busy or partyUp()) and 500 or 3000
-    if now - F.askAt < gap then return F.view end
+    if not busy and age < 3000 and #K.party(now) == 0 then return F.view end
     F.askAt = now
     local R = ALifeRemote
     if type(R) == "table" and type(R.get) == "function" then

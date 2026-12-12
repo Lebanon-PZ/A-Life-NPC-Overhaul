@@ -270,7 +270,7 @@ function ST:createChildren()
     pcall(function() self.search:setPlaceholderText("Search (e.g. camp food, warning)") end)
     self:addChild(self.search)
     local bh = fh + 10
-    self.btnY = self.height - bh - 12
+    self.btnY = self.alcpEmbedded and (self.height + 4) or (self.height - bh - 12) -- (journal: buttons in the top row)
     self.list = ALifeSettingsList:new(10, top + eh + 8, self.width - 20, self.btnY - (top + eh + 8) - 8, self)
     self.list:initialise(); self.list:instantiate()
     self:addChild(self.list)

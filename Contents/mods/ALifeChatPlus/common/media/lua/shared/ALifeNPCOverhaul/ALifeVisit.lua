@@ -491,13 +491,15 @@ function V.leave(v, record, player, base, line)
     end
     return V.finish(v, "left")
 end
--- the mood tipped? "join" / "leave" / nil. Never before visitLookHours.
+-- the mood tipped? "join" / "leave" / nil. Never before visitLookHours of LOOKING: counted from when the tour
+-- started (tourH), not from when they got to the edge and stood waiting for you or for daylight.
 function V.tipped(v, h)
-    if h - (tonumber(v.arrivedH) or h) < V.num("visitLookHours") then return nil end
+    local from = tonumber(v.tourH) or tonumber(v.arrivedH) or h
+    if h - from < V.num("visitLookHours") then return nil end
     local m = tonumber(v.mood) or 0
     if m >= V.num("visitSureBar") then return "join" end
     if m <= V.num("visitWaryBar") then return "leave" end
-    if h - v.arrivedH >= V.num("visitMaxHours") then
+    if h - from >= V.num("visitMaxHours") then
         return m >= V.num("recruitJoinBar") and "join" or "leave" -- they can't hang about for ever
     end
     return nil
@@ -524,10 +526,12 @@ V.night = night
 function V.beginVisit(v, record, player, base, h)
     v.phase, v.hostName = "visiting", nil
     v.exile = V.isExile(v.uid) or nil
+    v.tourH = h
     local shell = V.shell(v.uid)
     if V.startMood(v, record, shell, player) then return V.leave(v, record, player, base, "No. Not after what I know about you.") end
     v.nextMin = h
     if fn(V, "onVisit") then pcall(V.onVisit, v, record, player, base) end
+    V.log(tostring(v.uid) .. ": tour starts, mood " .. tostring(v.mood) .. " (" .. tostring(v.why) .. ")")
     V.pushChip(v, nil)
     return "visiting"
 end
@@ -613,6 +617,7 @@ function V.step(v, h)
     if fn(V, "tick") then V.tick(v, record, player, base, h) end
     if V.visits()[key] == nil then return "gone" end
     local how = V.tipped(v, h)
+    if how ~= nil then V.log(key .. ": decides " .. how .. ", mood " .. tostring(v.mood) .. ". " .. V.why(v)) end
     if how ~= nil then return V.decide(v, how, record, player, base) end
     return "visiting"
 end

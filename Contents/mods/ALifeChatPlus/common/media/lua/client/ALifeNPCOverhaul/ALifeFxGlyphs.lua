@@ -66,12 +66,7 @@ local function you() local p = nil; pcall(function() p = ALifeSide.you() end); r
 local function rows(now)
     if now - G.rowsAt < 500 then return G.rows end
     G.rowsAt = now
-    local M = ALifeLLMTalk
-    local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
-    if type(get) == "function" then
-        local ok, list = pcall(get, you())
-        if ok and type(list) == "table" then G.rows = list end
-    end
+    G.rows = K.party(now)
     return G.rows
 end
 local function hoverOn(uid)

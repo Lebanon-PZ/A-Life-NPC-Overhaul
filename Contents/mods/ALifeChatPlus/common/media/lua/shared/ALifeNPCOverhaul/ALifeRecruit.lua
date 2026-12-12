@@ -171,7 +171,8 @@ function RC.baseFor(player, record, shell)
     local who = B.who(player)
     local best, bestD
     local x, y = 0, 0
-    pcall(function() x, y = shell:getX(), shell:getY() end)
+    local at = shell or player -- no one to measure from (walk-ins, the hourly box): from you
+    pcall(function() x, y = at:getX(), at:getY() end)
     for _, base in ipairs(B.basesFor(who.key, who.faction, false)) do
         if type(B.canManage) ~= "function" or B.canManage(base, who.key, who.faction, who.admin) then
             local d = 0

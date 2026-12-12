@@ -62,6 +62,27 @@ function K.addRows()
 end
 
 ----------------------------------------------------------------------------------------------------------------
+-- the party rows, shared by every overlay. One build walks everyone with you + everyone at camp (wounds, mood,
+-- activity...): tens of ms with a full camp. Painters run every frame, so they all read this copy, rebuilt every
+-- 2 seconds (head icons and RTS follow the live bodies; only the icon kind and off-screen arrows lag).
+----------------------------------------------------------------------------------------------------------------
+K.PARTY_MS = 2000
+function K.party(now)
+    local M = ALifeLLMTalk
+    local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
+    if type(get) ~= "function" then return {} end
+    now = now or nowMs()
+    local age = now - (K.partyAt or -1e12)
+    if K.partyGet == get and age >= 0 and age < K.PARTY_MS then return K.partyList end
+    K.partyGet, K.partyAt = get, now
+    local build = function() return get(ALifeSide.you()) end
+    if type(ALifeHealth) == "table" then build = ALifeHealth.wrap("Fx:party", build) end
+    local ok, rows = pcall(build)
+    K.partyList = (ok and type(rows) == "table") and rows or {}
+    return K.partyList
+end
+
+----------------------------------------------------------------------------------------------------------------
 -- maths
 ----------------------------------------------------------------------------------------------------------------
 function K.clamp(v, a, b) if v < a then return a end if v > b then return b end return v end
@@ -178,7 +199,9 @@ function K.runPainters(layer, now, dt)
     for _, name in ipairs(K.paintOrder) do
         local f = K.painters[name]
         if type(f) == "function" and not K.paintErr[name] then
-            local ok, e = pcall(f, layer, now, dt)
+            -- timed per painter: ALifeChatPlus_health.txt says which overlay costs what
+            local g = type(ALifeHealth) == "table" and ALifeHealth.wrap("Fx:" .. name, f) or f
+            local ok, e = pcall(g, layer, now, dt)
             if not ok then K.paintErr[name] = true; print("[ALifeFx] painter " .. tostring(name) .. " off for this session: " .. tostring(e)) end
         end
     end

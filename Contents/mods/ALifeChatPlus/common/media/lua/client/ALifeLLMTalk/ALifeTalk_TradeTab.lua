@@ -208,8 +208,11 @@ end
 function TP:layoutMore(top, by)
     local x = 10
     local bh = fontH(self.font or font()) + 8
-    for _, b in ipairs(self.viewBtns or {}) do b:setX(x); b:setY(top); x = x + b:getWidth() + 4 end
-    local y0 = top + bh + 6
+    local y0 = top -- (in the journal the views sit in the top row)
+    if not self.alcpEmbedded then
+        for _, b in ipairs(self.viewBtns or {}) do b:setX(x); b:setY(top); x = x + b:getWidth() + 4 end
+        y0 = top + bh + 6
+    end
     local h = math.max(40, by - y0 - 6)
     if TP.current() == "roads" and self.map then
         local mh = math.floor(h * 0.62)

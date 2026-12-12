@@ -153,11 +153,21 @@ function HP:buildButtons()
     for _, b in ipairs(self.buttons or {}) do pcall(function() self:removeChild(b) end) end
     self.buttons = {}
     for _, a in ipairs(self:actions()) do
-        if a.show == nil or a.show() then
-            local b = ISButton:new(0, 0, textW(a.label, self.font) + 20, fontH(self.font) + 10, a.label, self, function(win, btn) local ok, err = pcall(a.fn, win, btn); if not ok then print("[ALifeWindow] button failed: " .. tostring(err)) end end)
+        if (a.show == nil or a.show()) and not (a.global and self.alcpEmbedded) then -- (the journal's bar has the global ones)
+            local b = ISButton:new(0, 0, textW(a.label, self.font) + 20, fontH(self.font) + 10, a.label, self, function(win, btn)
+                local seen = M.momStats and M.momStats.toasts or 0
+                local ok, err = pcall(a.fn, win, btn)
+                if not ok then print("[ALifeWindow] button failed: " .. tostring(err)) end
+                -- the journal's bottom line says what came of it (the note the press raised, or that it failed)
+                if win.alcpEmbedded and M.alcpSay then
+                    if not ok then M.alcpSay(tr("PressFailed", "That didn't work."), true)
+                    elseif (M.momStats and M.momStats.toasts or 0) > seen and M.momToasts[1] then M.alcpSay(M.momToasts[1].text, M.momToasts[1].bad) end
+                end
+            end)
             b:initialise(); b:instantiate()
             b.font = self.font
             if a.tip then b.tooltip = a.tip end
+            b.alcpMore = a.more == true -- (Journal 2: always under the journal row's "More")
             T.styleButton(b, a.accent and S.accent or nil)
             self:addChild(b)
             self.buttons[#self.buttons + 1] = b
@@ -340,7 +350,7 @@ function NowPage:actions()
     -- 0.7.0.1: the quick orders (the same as the quick wheel and the quick-order bar)
     for _, q in ipairs(M.qoOrders or {}) do
         if q.who ~= "person" then
-            out[#out + 1] = { label = tr("Order_" .. q.id, q.label), accent = true,
+            out[#out + 1] = { label = tr("Order_" .. q.id, q.label), accent = true, global = true,
                 show = function() local ok, res = pcall(function() return q.ok == nil or q.ok() end); return ok and res == true end,
                 fn = function() local ok = M.qoRun(q.id); if M.momToast then M.momToast(ok and tr("Order_" .. q.id, q.label) or tr("OrderNot", "Nobody took that order.")) end end }
         end
@@ -360,11 +370,11 @@ function NowPage:actions()
 end
 function NowPage.moreActions()
     return {
-        { label = tr("BtnNotices", "Missed something?"), fn = function() M.winNotices() end },
+        { global = true, label = tr("BtnNotices", "Missed something?"), fn = function() M.winNotices() end },
         { label = tr("BtnLog", "The camp's notes"), fn = function() M.winLog() end },
-        { label = tr("BtnWidget", "Camp widget on/off"), fn = function() if M.wgShown("widget") then M.wgClose("widget") else M.wgOpen("widget") end end },
-        { label = tr("BtnPartyHud", "Party overlay on/off"), show = function() return type(M.phudToggle) == "function" end, fn = function() M.phudToggle() end },
-        { label = tr("BtnQuick", "Quick orders on/off"), fn = function() if M.wgShown("quick") then M.wgClose("quick") else M.wgOpen("quick") end end },
+        { global = true, label = tr("BtnWidget", "Camp widget on/off"), fn = function() if M.wgShown("widget") then M.wgClose("widget") else M.wgOpen("widget") end end },
+        { global = true, label = tr("BtnPartyHud", "Party overlay on/off"), show = function() return type(M.phudToggle) == "function" end, fn = function() M.phudToggle() end },
+        { global = true, label = tr("BtnQuick", "Quick orders on/off"), fn = function() if M.wgShown("quick") then M.wgClose("quick") else M.wgOpen("quick") end end },
         { label = tr("BtnJeemStatus", "Jeem status"), show = hasJeem, fn = function(win, btn) local cm = menuAt(win, btn); M.winJeem(cm, { 10 }) end },
     }
 end
@@ -535,17 +545,23 @@ function PeoplePage:layoutMore(top, by)
         self.fbtns = {}
         for _, id in ipairs(PeoplePage.filters) do
             local label = tr("Filter_" .. id, ({ all = "All", camp = "Camp", party = "With me", lost = "Gone" })[id])
-            local b = ISButton:new(0, 0, textW(label, f) + 14, fh + 6, label, self, function() self.filter = id; self.listSig = nil; self:refresh() end)
+            local b = ISButton:new(0, 0, textW(label, f) + 14, fh + 6, label, self, function()
+                self.filter = id; self.listSig = nil; self:refresh()
+                if self.alcpEmbedded then self:layout() end -- (the picked filter lights up in the journal's row)
+            end)
             b:initialise(); b:instantiate(); b.font = f
             T.styleButton(b)
             self:addChild(b)
             self.fbtns[#self.fbtns + 1] = { b = b, id = id }
         end
     end
-    local x = 10
-    for _, fb in ipairs(self.fbtns) do fb.b:setX(x); fb.b:setY(top); x = x + fb.b:getWidth() + 4 end
-    self.list:setX(10); self.list:setY(top + fh + 12)
-    self.list:setWidth(lw); self.list:setHeight(math.max(60, by - top - fh - 18))
+    local filterH = self.alcpEmbedded and 0 or (fh + 12) -- (in the journal the filters sit in the top row)
+    if not self.alcpEmbedded then
+        local x = 10
+        for _, fb in ipairs(self.fbtns) do fb.b:setX(x); fb.b:setY(top); x = x + fb.b:getWidth() + 4 end
+    end
+    self.list:setX(10); self.list:setY(top + filterH)
+    self.list:setWidth(lw); self.list:setHeight(math.max(60, by - top - filterH - 6))
     -- the page: avatar at the left of the text
     local px = 10 + lw + 10
     local aw = math.max(90, math.min(170, math.floor((self.width - px) * 0.3)))
@@ -886,7 +902,7 @@ M.winHelp = M.winHelp or {
     { "Letters", "News that isn't a decision shows at the right edge, shrinks to a small tab, and stays until you clear it: left-click a tab to read it again, hover to peek, right-click to clear. Right-click \"Clear all\" to clear all but the red ones, or show only the important (red) ones or only the news. Important news (a death, someone turning on you) pops up in the middle and pauses the game; it leaves a red letter too." },
     { "Immersive", "On (the default): no numbers. You read people by how they act and by asking them (\"do you trust me?\"), and they can lie. Off: the bond numbers, the bond notes and the Factions overview come back. Switch it in Settings any time; it's kept with this world." },
     { "Talking while paused", "Pause, press the chat key and type. They answer while the game stays paused." },
-    { "Missed something?", "Letters and notes go by fast. Now tab > Missed something? keeps the last ones, red for the bad ones." },
+    { "Missed something?", "Letters and notes go by fast. Journal > Missed something? (top, every tab) keeps the last ones, red for the bad ones." },
     { "Why not", "When someone refuses, you're told why in plain words, and it goes in their journal." },
     { "Named places", "Stand somewhere and pick Name this spot: on the quick wheel (point at the ground), on the Camp tab, or right-click the ground. It goes on your map; send people there to meet you or to hold it." },
     { "The camp's notes", "Stores getting thin, new faces, losses, groups warming or cooling toward you. Now > The camp's notes." },

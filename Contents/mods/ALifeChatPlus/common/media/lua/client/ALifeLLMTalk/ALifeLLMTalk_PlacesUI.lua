@@ -24,7 +24,7 @@ end
 function PW:onResized()
     local top = self:contentTop()
     if self.list then
-        self.list:setWidth(self.width - S.pad * 2); self.list:setHeight(self.height - top - 80)
+        self.list:setWidth(self.width - S.pad * 2); self.list:setHeight(self.height - top - (self.alcpEmbedded and 40 or 80))
         if self.list.vscroll then self.list.vscroll:setHeight(self.list:getHeight()) end
     end
     for _, b in ipairs(self.cmdBtns or {}) do b:setY(self.height - 66) end
@@ -34,7 +34,7 @@ function PW:createChildren()
     ALifeLLMTalkWindow.createChildren(self)
     local top = self:contentTop()
     local win = self
-    self.list = T.list(self, S.pad, top, self.width - S.pad * 2, self.height - top - 80, PW.rowH, function(list, y, item, alt) return win:drawRow(list, y, item, alt) end)
+    self.list = T.list(self, S.pad, top, self.width - S.pad * 2, self.height - top - (self.alcpEmbedded and 40 or 80), PW.rowH, function(list, y, item, alt) return win:drawRow(list, y, item, alt) end)
     local bx, by = S.pad, self.height - 66
     self.cmdBtns = {}
     local btns = { { ALifeTr("IGUI_ALCP_JournalMark", "Mark on map"), "mark" }, { ALifeTr("IGUI_ALCP_JournalNotes", "Notes"), "notes" },

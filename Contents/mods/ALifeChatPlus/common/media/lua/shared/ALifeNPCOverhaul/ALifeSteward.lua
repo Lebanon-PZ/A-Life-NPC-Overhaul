@@ -646,6 +646,8 @@ function ST.poke(why)
     local d = ST.data()
     d.poke = tostring(why or "event")
 end
+-- Journal 2: you said "see to it" on the Camp tab's ask: a short pass on the next beat (MP: runs on the server)
+K.act("stewardPoke", function(player, why) ST.poke(type(why) == "string" and string.sub(why, 1, 40) or "asked"); return true end)
 function ST.hourly(player, h)
     if not ST.on() then return end
     local d = ST.data()

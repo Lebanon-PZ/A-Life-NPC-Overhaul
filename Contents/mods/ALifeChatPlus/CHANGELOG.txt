@@ -2,6 +2,57 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 
+- Dec 10 2026: Journal 2, step 7: Help has a "Reading the journal" section, and each tab's first-time note says what
+  the new parts are. Settings > Journal > new pages off brings every old page back.
+- Dec 10 2026: Journal 2, step 6: Radio, Chronicle, AI and Now (not played). Radio: how far your set reaches in words,
+  the frequencies in your notebook, a call for help you heard as one ask (single player). Chronicle: this chapter and
+  the last thing written. AI: connected or not and the problem in plain words, with a Doctor check ask when it's
+  broken; when the AI is off it says so once and never asks. Now is the front page: every tab's ask in one place
+  and everything that happened lately.
+- Dec 10 2026: Journal 2, step 5: Work, Build and Trade explain themselves (not played). Work: the camp's brain in
+  words, who does which job, who has none; a lieutenant's call waits as one ask (single player; in MP the card it
+  raised still asks). Build: who is putting up what with a rough bar, stuck and waiting plans in words, and what a stuck
+  plan needs in storage. Trade: your runs and traders on the road, late ones marked, a trader at your place. The
+  activity log also hears your camp's brain and job changes.
+- Dec 10 2026: Journal 2, step 4: Party, At home and Camp explain themselves (not played). Party: who is with you,
+  doing what, hurt in words; someone hurt badly asks you to stop (Stop here = they hold). At home: who does what, who
+  has nothing to do (asks for a job), no bed (the Steward offers to see to it). Camp: the Steward's books in words,
+  today's work, and the worst shortage as one ask (Yes = the Steward plans for it at the next beat). New file
+  ALifeJournal2Tabs.lua.
+- Dec 10 2026: Journal 2, step 3: the People tab rebuilt (not played). Card list on the left: face, a dot (fine, hurt,
+  hostile, gone; pulses when busy), job icon. The person on the right: face, who they are to you, Relationship / Mood /
+  Known as words, tiles for Talk, Give order, Assign job, Their page, tabs About / History / Orders / Relationships, and
+  their recent activity. Filters sit at the right of the row, Sort and Jeem under More. Every tab can now carry the
+  same strip: what it's for + How it works, Right now, one Needs you ask, Lately. Settings journal2 (off = old pages),
+  journal2Faces, journal2Lately. New file ALifeJournal2.lua.
+- Dec 10 2026: Journal 2, step 2: one look for the journal (not played). New drawing kit on A-Life's own chrome (header
+  strip with How it works, card rows, word cues, tile buttons, sub-tabs, timeline, pulse dot, soft bar, empty state,
+  one Needs you card). 33 flat icons in media/ui/ALifeTalk/icons. Plain grey buttons on our pages get A-Life's look.
+  New file ALifeJournalKit.lua.
+- Dec 10 2026: Journal 2, step 1: one activity log (not played). What the camp really did, with rough game time:
+  Steward jobs, builds, scavenge runs home, trades at your post, orders you gave, camp and world notes. Per camp and
+  per person, shared to MP clients with the camp. New file ALifeActivity.lua; settings activityLog / activityLen /
+  activityPerson.
+- Dec 9 2026: journal drop-down lists closed when you moved onto them (not played): the list lies over the order
+  row and the Orders button under it took the hover. The open list now keeps the mouse first. Also: the new journal
+  layout never loaded (game loads client files A-Z, ALifeJournalMenu ran first and quit); fixed. Less clutter: tabs
+  show one word with a small arrow, Missed something? is now a click on the bottom line.
+- Dec 9 2026: journal layout (not played). Tabs are grouped (People, Camp, World, Log) with lists that drop on hover.
+  Page buttons moved from the bottom to a row under the tabs, with Orders, On screen and Missed something? the same on
+  every tab; extra buttons go under More. A line at the bottom says what came of what you pressed, else the last thing
+  noted. Lists and pages fade in. New file ALifeJournalMenu.lua.
+  Every page of ours does this: People filters, Trade views, Journal and Overhaul Settings buttons are in the top row too.
+- Dec 9 2026: fixed a visitor leaving as soon as the tour started (not played). visitLookHours / visitMaxHours counted
+  from reaching your edge, so someone who stood waiting for you or for daylight decided on the first tour minute. Now
+  counted from the tour start; the log says their mood and why they decided. Also fixed an error from the hourly
+  walk-in / base box lookup (getX of null).
+- Dec 9 2026: overlay lag, second pass (not played). The shared party list is rebuilt every 2 s instead of twice a
+  second; ALifeChatPlus_health.txt now times each overlay (Fx:... rows).
+- Dec 9 2026: fixed heavy lag from the on-screen overlays. The fight strip rebuilt the whole party list every frame
+  (hundreds of ms of every 2 seconds with a full camp). All overlays now share one copy, rebuilt twice a second.
+- Dec 9 2026: base stores are zones (not played). Journal > Base > the store buttons drag a box: every container in it
+  is a store of that kind, ones added later too (checked every 10 game minutes). All kinds, drop box and compost bin
+  included. Right-click a container still marks one; turning one off by hand sticks. Setting "Stores are zones".
 - Dec 9 2026: MAJOR, hosting visitors (docs/PLAN-VISIT.md, not played). Someone who comes to look walks to your gate (found by itself) or
   waits at your
   base edge, follows you round, remarks on what they see, asks up to two questions on the answer strip (typed answers

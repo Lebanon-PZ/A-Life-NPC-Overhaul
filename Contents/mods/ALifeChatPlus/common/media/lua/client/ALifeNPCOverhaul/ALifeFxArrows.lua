@@ -61,12 +61,7 @@ local function you() local p = nil; pcall(function() p = ALifeSide.you() end); r
 function A.refresh(now)
     if now - A.rowsAt < 500 then return A.rows end
     A.rowsAt = now
-    local M = ALifeLLMTalk
-    local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
-    if type(get) == "function" then
-        local ok, rows = pcall(get, you())
-        if ok and type(rows) == "table" then A.rows = rows end
-    end
+    A.rows = K.party(now)
     return A.rows
 end
 

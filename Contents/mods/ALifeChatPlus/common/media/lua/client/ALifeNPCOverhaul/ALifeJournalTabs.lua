@@ -1,8 +1,9 @@
 -- A-Life NPC Overhaul pre-1.0 (next content patch): OUR WINDOW LIVES IN A-LIFE'S JOURNAL.
 -- Every tab of our A-Life window becomes a tab of Project A-Life's own Journal (the way Jeem's "My people" does), so
 -- there is one window, A-Life's:
---   Contacts   -> our People        Companions -> our Party        Log -> our Now + Journal (a small row picks which)
---   then Trade, At home, Camp, Build, Radio, Chronicle, AI, our settings ("Overhaul") and Help, each its own tab.
+--   Contacts   -> our People        Companions -> our Party        Log -> our Now + Journal
+--   then Trade, At home, Camp, Build, Radio, Chronicle, AI, our settings ("Overhaul") and Help.
+-- The row shows them in groups with drop-down lists, with orders and the page's buttons under it (ALifeJournalMenu).
 -- A-Life's own Contacts, Companions and Log views are gone from the journal while this is on (Joe's call).
 -- Every way in (the key, right-click "A-Life...", the radial, the sidebar, a button that opens one of our pages) opens
 -- the journal on that tab. Too many tabs for one row: the row wraps.
@@ -24,12 +25,9 @@ JT.VERSION = ALifeSide.MOD_VERSION
 JT.PREFIX = "alcp_"
 -- A-Life's tabs ours take the place of (in their spot of the row): A-Life id -> our journal tab
 JT.replace = { contacts = "people", companions = "party", log = "log" }
--- our hub tabs that share one journal tab (a small row picks which): hub id -> journal tab
-JT.groupOf = { now = "log", journal = "log" }
-JT.groupOrder = { log = { "now", "journal" } }
 -- the order of our journal tabs (any hub tab not listed goes at the end)
-JT.order = { "people", "home", "party", "log", "trade", "camp", "build", "radio", "chronicle", "ai" }
-JT.labels = { people = "People", party = "Party", log = "Log", settings = "Overhaul Settings" }
+JT.order = { "people", "home", "party", "now", "journal", "camp", "build", "trade", "radio", "chronicle", "ai" }
+JT.labels = { people = "People", party = "Party", now = "Now", journal = "Journal", settings = "Overhaul Settings" }
 -- not in the tab row: buttons top right, next to A-Life's Settings and Esc (right to left: settings, then help)
 JT.headerTabs = { "settings", "help" }
 JT.headerLabels = { settings = "Overhaul Settings", help = "Help" }
@@ -38,7 +36,7 @@ JT.JEEM_LABEL = "Base"    -- Jeem's "My people" tab, as the row shows it (only t
 JT.retryMs = 3000         -- a tab whose page failed to open is tried again after this long
 JT.cache = JT.cache or {} -- hub id -> our page, kept (detached) while another tab shows; closed with the journal
 JT.failed = JT.failed or {}
-JT.hits = {}
+-- (the group buttons and the bar: ALifeJournalMenu)
 
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
 local function now() return type(getTimestampMs) == "function" and getTimestampMs() or 0 end
@@ -100,20 +98,14 @@ function JT.hubTabOfClass(class)
     for _, t in ipairs(M.hubTabs or {}) do if t.class == class then return t end end
     return nil
 end
-function JT.journalTabOf(hubId) return JT.groupOf[hubId] or hubId end
+function JT.journalTabOf(hubId) return hubId end
 function JT.isOurs(tab) return type(tab) == "string" and string.sub(tab, 1, #JT.PREFIX) == JT.PREFIX end
 function JT.strip(tab) return string.sub(tab, #JT.PREFIX + 1) end
--- the hub tabs a journal tab shows (shown ones only, in order)
+-- the hub tab a journal tab shows (if shown)
 function JT.members(jid)
-    local out = {}
-    local order = JT.groupOrder[jid]
-    if order then
-        for _, id in ipairs(order) do local t = JT.hubTab(id); if shown(t) then out[#out + 1] = t end end
-        return out
-    end
     local t = JT.hubTab(jid)
-    if shown(t) then out[1] = t end
-    return out
+    if shown(t) then return { t } end
+    return {}
 end
 -- our journal tabs: { id = "alcp_<jid>", label, jid }, in JT.order, then any other hub tab
 function JT.ourTabs()
@@ -131,33 +123,30 @@ function JT.ourTabs()
     for _, t in ipairs(M.hubTabs or {}) do add(JT.journalTabOf(t.id)) end
     return out
 end
--- A-Life's list with ours merged in: People/At home/Party after Tasks, Log after Reputation, the rest before Jeem's tab
--- (shown as "Base") and A-Life's settings tab. A-Life's Contacts, Companions and Log leave the row.
+-- A-Life's list with ours merged in, in the order Q / E walk it (the order of the groups): Tasks, People / At home /
+-- Party, Reputation, Camp..., Radio, Chronicle, Now, Journal, AI. A-Life's Contacts, Companions and Log leave it.
 function JT.merge(list)
-    local ours, by = JT.ourTabs(), {}
-    for _, t in ipairs(ours) do by[t.jid] = t end
-    local out, used = {}, {}
-    local function put(jid) local t = by[jid]; if t and not used[jid] then used[jid] = true; out[#out + 1] = t end end
-    local function front() put("people"); put("home"); put("party") end
+    local ours = JT.ourTabs()
+    local theirs = {}
     for _, tab in ipairs(list) do
         if JT.replace[tab.id] == nil then
-            if tab.id == JT.JEEM_TAB or tab.id == "settings" then
-                front(); put("log")
-                for _, t in ipairs(ours) do put(t.jid) end
-            end
             if tab.id == JT.JEEM_TAB then
                 local copy = {}
                 for k, v in pairs(tab) do copy[k] = v end
                 copy.label = tr("IGUI_ALCP_JTab_jeemBase", JT.JEEM_LABEL)
                 tab = copy
             end
-            out[#out + 1] = tab
-            if tab.id == "active" then front() end
-            if tab.id == "reputation" then front(); put("log") end
+            theirs[#theirs + 1] = tab
         end
     end
-    front(); put("log")
-    for _, t in ipairs(ours) do put(t.jid) end
+    local all = {}
+    for _, t in ipairs(theirs) do all[#all + 1] = t end
+    for _, t in ipairs(ours) do all[#all + 1] = t end
+    if type(JT.grouped) ~= "function" then return all end
+    local out = {}
+    for _, g in ipairs(JT.grouped(all)) do
+        for _, t in ipairs(g.tabs) do out[#out + 1] = t end
+    end
     return out
 end
 
@@ -172,9 +161,15 @@ end
 -- the journal must be drawn under its children (our page is in it)
 function JT.under(win)
     local c = JT.cur
-    return c ~= nil and c.journal == win and JT.alive(c.page) and JT.showing(win)
+    if c ~= nil and c.journal == win and JT.alive(c.page) and JT.showing(win) then return true end
+    -- (the bar and a dropped list are children too, on A-Life's own tabs as well)
+    return JT.on() and JT.bar ~= nil and JT.bar.parent == win
 end
-local function sameBox(a, b) return a ~= nil and b ~= nil and a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h end
+local function sameBox(a, b)
+    return a ~= nil and b ~= nil and a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h
+        and a.barH == b.barH and a.barLeft == b.barLeft
+end
+local function boxCopy(b) return { x = b.x, y = b.y, w = b.w, h = b.h, barH = b.barH, barLeft = b.barLeft } end
 local function mouseDown() return type(isMouseButtonDown) == "function" and isMouseButtonDown(0) == true end
 
 -- a text box of our page has the keyboard
@@ -224,14 +219,19 @@ end
 function JT.fit(page, box)
     call(page, "setX", box.x); call(page, "setY", box.y)
     call(page, "setWidth", box.w); call(page, "setHeight", box.h)
-    page.alcpBox = { x = box.x, y = box.y, w = box.w, h = box.h }
+    page.alcpBox = boxCopy(box)
+    page.alcpBarH, page.alcpBarLeft = box.barH, box.barLeft
     if type(page.layout) == "function" then
         if type(page.buildButtons) == "function" then pcall(page.buildButtons, page) end
         local ok = pcall(page.layout, page)
         if page.body ~= nil then call(page.body, "paginate") end
         return ok
     end
-    if type(page.onResized) == "function" then return (pcall(page.onResized, page)) end
+    if type(page.onResized) == "function" then
+        local ok = pcall(page.onResized, page)
+        if type(JT.pageRow) == "function" then JT.pageRow(page) end
+        return ok
+    end
     return "rebuild"
 end
 
@@ -240,12 +240,14 @@ function JT.attach(journal, page, hubId, box)
     if JT.cur ~= nil and JT.cur.page ~= page then JT.leave() end
     page.alcpEmbedded = true
     page.alcpClosed = nil
+    page.alcpBarH, page.alcpBarLeft = box.barH, box.barLeft
+    page.alcpIn = now()
     page.keepOnScreen = false
     page.moveWithMouse = false
     if page.rsKey ~= nil then page.alcpRsKey, page.rsKey = page.rsKey, nil end
     if page.javaObject == nil then
         page.x, page.y, page.width, page.height = box.x, box.y, box.w, box.h
-        page.alcpBox = { x = box.x, y = box.y, w = box.w, h = box.h }
+        page.alcpBox = boxCopy(box)
         call(page, "initialise")
         journal:addChild(page)   -- (builds it: createChildren at this size)
     else
@@ -258,7 +260,14 @@ function JT.attach(journal, page, hubId, box)
     if page.closeX ~= nil then call(page.closeX, "setVisible", false) end
     call(page, "setX", box.x); call(page, "setY", box.y)
     JT.cache[hubId] = nil
+    if type(page.layout) ~= "function" and type(JT.pageRow) == "function" then -- (hub pages do it in their layout)
+        local ok, err = pcall(JT.pageRow, page)
+        if not ok then JT.logOnce("page buttons", err) end
+    end
+    if type(ALifeJournal2) == "table" and type(ALifeJournal2.adopt) == "function" then pcall(ALifeJournal2.adopt, page) end -- Journal 2: the strip / new People
+    if type(ALifeJournalKit) == "table" and type(ALifeJournalKit.restyle) == "function" then pcall(ALifeJournalKit.restyle, page) end -- Journal 2: no grey vanilla buttons
     JT.cur = { journal = journal, id = hubId, page = page, box = box }
+    if type(JT.raise) == "function" then JT.raise() end
     if type(M.hubState) == "table" then M.hubState.last = hubId end
     return page
 end
@@ -322,16 +331,14 @@ function JT.adopt(page)
 end
 
 -- where the content goes before the journal has drawn it (the first draw moves it where it belongs)
-function JT.guessBox(journal, jid)
+function JT.guessBox(journal)
     local w, h = tonumber(journal.width) or 640, tonumber(journal.height) or 440
     local L = JT.lastBox
-    local subH = (#JT.members(jid) > 1) and JT.subRowH() or 0
     if L ~= nil then
-        local top = L.y - (L.sub or 0) + subH
-        return { x = L.x, y = top, w = math.max(100, w - 2 * L.x), h = math.max(100, h - top - L.x) }
+        return { x = L.x, y = L.y, w = math.max(100, w - 2 * L.x), h = math.max(100, h - L.y - L.x), barH = L.barH, barLeft = L.barLeft }
     end
     local px = function(v) local Ch = PA() and PA().UI2Chrome; if Ch and Ch.px then return Ch.px(v) end return v end
-    local top = px(150) + subH
+    local top = px(110)
     return { x = px(22), y = top, w = math.max(100, w - 2 * px(22)), h = math.max(100, h - top - px(22)) }
 end
 
@@ -348,10 +355,8 @@ function JT.openJournalFor(hubId)
     local jid = JT.journalTabOf(hubId)
     if JT.isHeaderTab(JT.PREFIX .. jid) and win.tab ~= nil and not JT.isHeaderTab(win.tab) then win.alcpBackTab = win.tab end
     win.tab, win.page, win.selected = JT.PREFIX .. jid, "main", nil
-    win.alcpSub = win.alcpSub or {}
-    win.alcpSub[jid] = hubId
     call(win, "bringToTop")
-    return { journal = win, id = hubId, box = JT.guessBox(win, jid) }
+    return { journal = win, id = hubId, box = JT.guessBox(win) }
 end
 
 -- open our hub tab id (or the last one used) in the journal; returns its page
@@ -371,6 +376,7 @@ end
 
 -- the journal closes: our pages close with it (built again on the next open)
 function JT.releaseAll()
+    if type(JT.dropAll) == "function" then JT.dropAll() end
     local c = JT.cur
     JT.cur = nil
     local pages = {}
@@ -384,36 +390,11 @@ end
 ----------------------------------------------------------------------------------------------------------------
 -- drawing our tab
 ----------------------------------------------------------------------------------------------------------------
-function JT.subRowH()
-    local A = PA()
-    local Ch, Kit = A and A.UI2Chrome, A and A.UI2Kit
-    if Ch == nil or Kit == nil then return 40 end
-    return math.max(Ch.px(28), Kit.fontH(UIFont.Small) + 8) + Ch.px(10)
-end
 local function over(win, r)
     local ok, mx = call(win, "getMouseX")
     local ok2, my = call(win, "getMouseY")
     mx, my = ok and tonumber(mx) or -1, ok2 and tonumber(my) or -1
     return mx >= r.x and mx <= r.x + r.w and my >= r.y and my <= r.y + r.h
-end
--- the small row of a shared tab (Log: Now, Journal), A-Life's tab look. Returns its height.
-function JT.drawSub(win, members, current, x, y, a)
-    local A = PA()
-    local Ch, T = A.UI2Chrome, A.UI2Theme
-    local font = UIFont.Small
-    local th = JT.subRowH() - Ch.px(10)
-    local gap, pad = Ch.px(6), Ch.px(14)
-    local at = x
-    for _, t in ipairs(members) do
-        local label = tr("IGUI_ALCP_Tab_" .. t.id, t.label)
-        label = (T and fn(T, "caseText")) and T.caseText(label) or string.upper(label)
-        local tw = Ch.boldWidth(font, label, 0) + 2 * pad
-        local r = { x = at, y = y, w = tw, h = th, sub = t.id }
-        Ch.tab(win, at, y, tw, th, label, t.id == current or over(win, r), a, font)
-        JT.hits[#JT.hits + 1] = r
-        at = at + tw + gap
-    end
-    return JT.subRowH()
 end
 function JT.drawMessage(win, text, x, y, a)
     local A = PA()
@@ -423,61 +404,22 @@ function JT.drawMessage(win, text, x, y, a)
 end
 -- our tab's content (A-Life's draw falls through to drawTasks for a tab it doesn't know)
 function JT.drawContent(win, x, y, w, h, a)
-    JT.hits = {}
     local jid = JT.strip(win.tab)
     local members = JT.members(jid)
     if #members == 0 then win.tab = "active"; JT.leave(); return "gone" end
-    win.alcpSub = win.alcpSub or {}
-    local cur = win.alcpSub[jid]
-    local ok = false
-    for _, t in ipairs(members) do if t.id == cur then ok = true end end
-    if not ok then cur = members[1].id; win.alcpSub[jid] = cur end
-    local top = y
-    if #members > 1 then top = top + JT.drawSub(win, members, cur, x, y, a) end
-    local box = { x = x, y = top, w = w, h = math.max(1, h - (top - y)) }
-    JT.lastBox = { x = x, y = top, sub = top - y }
+    local cur = members[1].id
+    local box = { x = x, y = y, w = w, h = math.max(1, h) }
+    local b = JT.barAt
+    if b ~= nil and b.win == win and b.y < y then -- the page starts on the bar's row: its buttons sit beside it
+        box = { x = x, y = b.y, w = w, h = math.max(1, y + h - b.y), barH = y - b.y, barLeft = b.x - x + b.w }
+    end
+    JT.lastBox = { x = box.x, y = box.y, barH = box.barH, barLeft = box.barLeft }
     local page = JT.show(win, cur, box)
     if page == nil then
-        JT.drawMessage(win, tr("IGUI_ALCP_JTab_Failed", "This page couldn't open. Trying again..."), box.x, box.y, a)
+        JT.drawMessage(win, tr("IGUI_ALCP_JTab_Failed", "This page couldn't open. Trying again..."), x, y, a)
         return "failed"
     end
     return "page"
-end
-
-----------------------------------------------------------------------------------------------------------------
--- a row of tabs too long for the journal wraps (A-Life's Chrome.tabs draws one row; ours makes it long)
-----------------------------------------------------------------------------------------------------------------
-function JT.tabsRows(el, x, y, w, tabs, active, a, hit, font)
-    local A = PA()
-    local Ch, Kit, T = A.UI2Chrome, A.UI2Kit, A.UI2Theme
-    font = font or UIFont.Small
-    local h = math.max(Ch.px(28), Kit.fontH(font) + 8)
-    local gap, pad, rowGap = Ch.px(6), Ch.px(7), Ch.px(4)
-    local left, right = x + h + gap, x + w - h - gap
-    Ch.keyChip(el, x, y, h, "Q", a, font, true)
-    hit.prev = { x = x, y = y, w = h, h = h }
-    local at, row = left, 0
-    for _, tab in ipairs(tabs) do
-        local label = T.caseText(tab.label)
-        local tw = Ch.boldWidth(font, label, 0) + pad * 2
-        if at + tw > right and at > left then row = row + 1; at = left end
-        local ty = y + row * (h + rowGap)
-        Ch.tab(el, at, ty, tw, h, label, tab.id == active, a, font)
-        hit[#hit + 1] = { x = at, y = ty, w = tw, h = h, id = tab.id }
-        at = at + tw + gap
-    end
-    local ey = y + row * (h + rowGap)
-    Ch.keyChip(el, at, ey, h, "E", a, font, true)
-    hit.next = { x = at, y = ey, w = h, h = h }
-    return (row + 1) * h + row * rowGap
-end
-function JT.tooWide(w, tabs, font)
-    local A = PA()
-    local Ch, Kit = A.UI2Chrome, A.UI2Kit
-    font = font or UIFont.Small
-    local h = math.max(Ch.px(28), Kit.fontH(font) + 8)
-    local gap = Ch.px(6)
-    return Ch.tabsWidth(tabs, font, 3, gap) > w - (h + gap) * 2
 end
 
 ----------------------------------------------------------------------------------------------------------------
@@ -555,7 +497,16 @@ end
 function JT.drawWrap(original)
     return function(win, ...)
         if JT.cur ~= nil and JT.cur.journal == win and not JT.showing(win) then pcall(JT.leave) end
-        return original(win, ...)
+        JT.barAt = nil
+        local r = original(win, ...)
+        if type(JT.hover) ~= "function" then return r end
+        local ok, err = pcall(function()
+            if JT.barAt == nil then JT.dropAll(); return end -- (no tab row drawn: settings page, our tabs off)
+            JT.hover(win)
+            JT.drawEcho(win, (ProjectALife.TalkUi ~= nil and ProjectALife.TalkUi.opacity()) or 1)
+        end)
+        if not ok then JT.logOnce("draw", err) end
+        return r
     end
 end
 function JT.drawTasksWrap(original)
@@ -569,17 +520,9 @@ function JT.drawTasksWrap(original)
     end
 end
 function JT.click(win, x, y)
-    for _, r in ipairs(JT.hits or {}) do
-        if r.sub and x >= r.x and y >= r.y and x <= r.x + r.w and y <= r.y + r.h then
-            local jid = JT.strip(win.tab)
-            win.alcpSub = win.alcpSub or {}
-            win.alcpSub[jid] = r.sub
-            return true
-        end
-    end
     -- (a click on the page area that the page let through: never A-Life's task rows)
     local c = JT.cur
-    if c ~= nil and c.journal == win and x >= c.box.x and y >= c.box.y and x <= c.box.x + c.box.w and y <= c.box.y + c.box.h then return true end
+    if c ~= nil and c.journal == win and x >= c.box.x and y >= c.box.y + (c.box.barH or 0) and x <= c.box.x + c.box.w and y <= c.box.y + c.box.h then return true end
     return false
 end
 function JT.clickWrap(original)
@@ -587,6 +530,10 @@ function JT.clickWrap(original)
         if JT.on() then
             local ok, hit = pcall(JT.clickTop, win, x, y)
             if ok and hit then return true end
+            if type(JT.clickEcho) == "function" then
+                local ok2, hit2 = pcall(JT.clickEcho, win, x, y)
+                if ok2 and hit2 then return true end
+            end
         end
         if JT.showing(win) then
             local ok, hit = pcall(JT.click, win, x, y)
@@ -695,7 +642,7 @@ function JT.installPageHooks()
         return pre(self, ...)
     end
     W.contentTop = function(self, ...)
-        if self.alcpEmbedded then return 4 end
+        if self.alcpEmbedded then return (self.alcpBarH or 0) + 4 end
         return top(self, ...)
     end
     W.onMouseDown = function(self, x, y, ...)
@@ -720,8 +667,28 @@ function JT.installPageHooks()
             return hdown(self, x, y, ...)
         end
         HP.render = function(self, ...)
-            if self.alcpEmbedded then return ALifeLLMTalkWindow.render(self, ...) end
+            if self.alcpEmbedded then
+                local r = ALifeLLMTalkWindow.render(self, ...)
+                local k = (now() - (self.alcpIn or 0)) / 180 -- a page comes up out of the dark when you switch to it
+                if k < 1 then
+                    local top = (self.alcpBarH or 0) + 2
+                    self:drawRect(0, top, self.width, math.max(0, self.height - top), 0.85 * (1 - math.max(0, k)), 0.03, 0.03, 0.04)
+                end
+                return r
+            end
             return hrender(self, ...)
+        end
+        local hlayout = HP.layout
+        HP.layout = function(self, ...)
+            if not self.alcpEmbedded or type(JT.pageRow) ~= "function" then return hlayout(self, ...) end
+            local top, by = self:contentTop(), self.height - 4
+            if self.body ~= nil then
+                self.body:setX(10); self.body:setY(top)
+                self.body:setWidth(self.width - 20); self.body:setHeight(math.max(40, by - top - 2))
+                pcall(function() self.body:updateScrollbars() end)
+            end
+            if self.layoutMore then self:layoutMore(top, by) end
+            JT.pageRow(self)
         end
     end
     local T = M.Theme
@@ -791,12 +758,11 @@ function JT.install()
     local Ch = A.UI2Chrome
     local tabs0 = Ch.tabs
     Ch.tabs = function(el, x, y, w, tabs, active, a, hit, font, ...)
-        if type(el) == "table" and el.Type == "ALifeUI2Journal" and JT.on() and type(tabs) == "table" and type(hit) == "table" then
-            local ok, wide = pcall(JT.tooWide, w, tabs, font)
-            if ok and wide then
-                local ok2, h = pcall(JT.tabsRows, el, x, y, w, tabs, active, a, hit, font)
-                if ok2 then return h end
-            end
+        if type(el) == "table" and el.Type == "ALifeUI2Journal" and JT.on() and type(tabs) == "table" and type(hit) == "table"
+            and type(JT.tabsRows) == "function" then
+            local ok, h = pcall(JT.tabsRows, el, x, y, w, tabs, active, a, hit, font)
+            if ok then return h end
+            JT.logOnce("tab row", h)
         end
         return tabs0(el, x, y, w, tabs, active, a, hit, font, ...)
     end
@@ -812,9 +778,11 @@ function JT.install()
         if not have then M.settingRows[#M.settingRows + 1] = { "journalTabs", "Our tabs inside A-Life's journal (off: our own window)" } end
     end
     JT.ready = true
-    print("[ALifeJournalTabs] ready " .. JT.VERSION .. ": our tabs in A-Life's journal (People, At home, Party, Log, Trade, Camp, Build, Radio, Chronicle, AI; top right: Overhaul Settings, Help; Jeem's My people shown as Base)")
+    print("[ALifeJournalTabs] ready " .. JT.VERSION .. ": our tabs in A-Life's journal (grouped drop-down tabs, orders and page buttons under them, a line saying what happened; top right: Overhaul Settings, Help; Jeem's My people shown as Base)")
     return true
 end
+
+require "ALifeNPCOverhaul/ALifeJournalMenu"
 
 if type(Events) == "table" and Events.OnGameStart then Events.OnGameStart.Add(function() pcall(JT.install) end) end
 

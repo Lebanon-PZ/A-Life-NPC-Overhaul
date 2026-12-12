@@ -282,7 +282,7 @@ end
 local oldVisit = V.onVisit
 V.onVisit = function(v, record, player, base)
     if oldVisit then oldVisit(v, record, player, base) end
-    if v.autoJoin and not v.hard then v.mood = math.max(v.mood, V.num("visitSureBar")); v.arrivedH = V.hours() - V.num("visitLookHours") end
+    if v.autoJoin and not v.hard then v.mood = math.max(v.mood, V.num("visitSureBar")); v.tourH = V.hours() - V.num("visitLookHours") end
 end
 
 ----------------------------------------------------------------------------------------------------------------

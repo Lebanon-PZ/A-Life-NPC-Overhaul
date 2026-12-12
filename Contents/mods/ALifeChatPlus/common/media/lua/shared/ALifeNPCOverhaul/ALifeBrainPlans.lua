@@ -23,6 +23,8 @@ BR.PLANS = {
         { act = "envoy", goal = "tribute" }, { act = "answer", days = 3 }, { act = "war", goal = "raid", ifRefused = true } } },
     wallsWinter = { fits = { secure = true, grow = true, survive = true }, words = "get the walls up before winter", steps = {
         { act = "build", days = 10 } } },
+    winterStock = { fits = { secure = true, grow = true, survive = true, trade = true, expand = true }, words = "stock up food for the winter", steps = {
+        { act = "stock", food = 35, days = 75 } } }, -- food / days are read from the Winter settings (ALifeWinter) when the step runs
     ally = { fits = { secure = true, survive = true, grow = true }, words = "find friends against %s", steps = {
         { act = "envoy", goal = "ally" }, { act = "answer", days = 2 } } },
     outpost = { fits = { expand = true }, words = "find a second place to hold", steps = { { act = "outpost" } } },
@@ -31,7 +33,7 @@ BR.PLANS = {
 do
     local d, rows = {}, {}
     local label = { scoutRaid = "scout, wait for the moment, then raid", siege = "lay siege and starve a fortified group out",
-        armsFirst = "trade for ammunition before a fight", tribute = "demand tribute, raid if refused", wallsWinter = "get the walls up before winter",
+        armsFirst = "trade for ammunition before a fight", tribute = "demand tribute, raid if refused", wallsWinter = "get the walls up before winter", winterStock = "stock up food for the winter",
         ally = "send an envoy to find allies against a threat", outpost = "found an outpost when crowded" }
     for _, k in ipairs(BR.sortedKeys(BR.PLANS)) do d["brainPlan_" .. k] = true; rows[#rows + 1] = { "brainPlan_" .. k, "Brain plans: " .. tostring(label[k] or k) } end
     BR.defaults(d)
@@ -65,6 +67,8 @@ function BR.planPick(b, sit, h)
         elseif k and ((tonumber(k.walls) or 0) >= 1 or k.stage == "fortified") and target ~= "you" then key = "siege"
         else key = "scoutRaid" end
         if target == "you" then key = (key == "tribute") and "tribute" or "scoutRaid" end
+    elseif st ~= "dominate" and st ~= "revenge" and type(ALifeWinter) == "table" and BR.planOn("winterStock") and not (sit.threat >= 1.2 and sit.threatBy)
+            and ALifeWinter.update(b, h).stock == true and ALifeWinter.under(b) then key = "winterStock" -- W2: the fall build-up (once a day here)
     elseif (st == "secure" or st == "grow" or st == "survive") and sit.winterSoon and b.stage ~= "fortified" then key = "wallsWinter"
     elseif (st == "secure" or st == "survive") and sit.threat >= 1.2 and sit.threatBy then
         for _, o in ipairs(fn(M, "nbActive") and M.nbActive() or {}) do
@@ -118,7 +122,7 @@ end
 
 local function abortWhy(b, plan, sit, h, s)
     if plan.sent > 0 and plan.lost / plan.sent * 100 >= BR.num("planAbortLoss") then return "loss" end
-    if sit.food < 1 and plan.key ~= "wallsWinter" then return "food" end
+    if sit.food < 1 and plan.key ~= "wallsWinter" and plan.key ~= "winterStock" then return "food" end
     if plan.target and plan.target ~= "you" and BR.base(plan.target) == nil then return "gone" end
     if plan.leader0 ~= b.leader then return "leader" end
     if sit.threatBy and plan.target ~= sit.threatBy and sit.threat >= 1.5 and plan.key ~= "ally" and plan.key ~= "wallsWinter" then return "threat" end
@@ -137,6 +141,7 @@ end
 -- every manager tick: check aborts, then do the current step (adds bids)
 function BR.planStep(b, sit, h, bids, far)
     local s = BR.of(b)
+    if type(ALifeWinter) == "table" then ALifeWinter.update(b, h) end -- W2: build-up state, once a game day per group
     local plan = s.plan
     if type(plan) ~= "table" then
         if s.planDay ~= math.floor(h / 24) then s.planDay = math.floor(h / 24); BR.planPick(b, sit, h) end
@@ -164,7 +169,13 @@ function BR.planStep(b, sit, h, bids, far)
         if plan.target ~= "you" and type(ALifeTrade) == "table" and fn(ALifeTrade, "runsOf") then theirRuns = #ALifeTrade.runsOf(plan.target) end
         if days >= (step.days or 3) or theirRuns > 0 then if step.quiet and s.orders then s.orders.noTrade = nil end; return nextStep() end
     elseif act == "stock" then
-        if sit.food >= (step.food or 8) or days >= (step.days or 7) then return nextStep() end
+        local wantFood, wantDays = step.food or 8, step.days or 7
+        if plan.key == "winterStock" and type(ALifeWinter) == "table" then
+            -- W2: the target and the lead time are settings; the plan also ends when the build-up window closes (1 March)
+            wantFood, wantDays = ALifeWinter.targetDays(), BR.num("winterStockLeadDays")
+            if not ALifeWinter.update(b, h).stock then return nextStep() end
+        end
+        if sit.food >= wantFood or days >= wantDays then return nextStep() end
         bids[#bids + 1] = { job = "economy", n = sit.crew, value = 3, key = "planStock" }
     elseif act == "armup" then
         if sit.ammo >= 1 or days >= (step.days or 7) then return nextStep() end

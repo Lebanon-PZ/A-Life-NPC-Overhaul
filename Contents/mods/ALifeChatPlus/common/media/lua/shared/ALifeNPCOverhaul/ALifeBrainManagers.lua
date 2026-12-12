@@ -65,11 +65,18 @@ local function shareOf(s, job) return tonumber(BR.shares(s.stance or "grow")[job
 -- Economy: everyone not needed elsewhere scrounges; the hungrier, the more it's worth
 manager("economy", function(b, sit, h, s, bids)
     local v = 1 + (sit.food < 3 and 2 or 0) + (sit.food < 1 and 2 or 0) + (sit.trend < 0 and 0.5 or 0)
+    if type(ALifeWinter) == "table" then v = v + ALifeWinter.push(b) end -- W2: more people on food while under the winter target
     bid(bids, { job = "economy", n = sit.crew, value = v, key = "economy" })
     -- what they lack goes to Trade
     s.want = {}
     local t = T()
     if fn(t, "ratio") then for _, k in ipairs({ "food", "meds", "ammo", "tools", "materials" }) do if t.ratio(b, k) < 0.6 then s.want[#s.want + 1] = k end end end
+    -- W2: food is wanted while under the winter target
+    if type(ALifeWinter) == "table" and ALifeWinter.under(b) then
+        local has = false
+        for _, k in ipairs(s.want) do if k == "food" then has = true end end
+        if not has then s.want[#s.want + 1] = "food" end
+    end
 end)
 
 -- Defense: guards from the threat, walls, allies, runs home
@@ -120,7 +127,8 @@ function BR.tradePartner(b, h, safeOnly)
                 local mem = BR.mem(b, "trade:" .. o.id, h)
                 for _, g in ipairs({ "food", "meds", "ammo", "tools", "materials" }) do
                     for _, w in ipairs({ "food", "meds", "ammo", "tools", "materials" }) do
-                        if g ~= w and M.cvSpareKind(b, have, g) and M.cvLacksKind(b, have, w) and M.cvSpareKind(o, theirs, w) and M.cvLacksKind(o, theirs, g) then
+                        -- W2: nobody sells food they will need for the winter
+                        if g ~= w and not (g == "food" and type(ALifeWinter) == "table" and ALifeWinter.under(b)) and M.cvSpareKind(b, have, g) and M.cvLacksKind(b, have, w) and M.cvSpareKind(o, theirs, w) and M.cvLacksKind(o, theirs, g) then
                             local sc = (have[g] or 0) + (theirs[w] or 0) - k.dist / 50 - (mem.robbed or 0) * 6 + BR.debtV(b, o.id, h) / 10 + (safe - 50) / 10
                             if sc > bs then best, bs, give, want = o, sc, g, w end
                         end

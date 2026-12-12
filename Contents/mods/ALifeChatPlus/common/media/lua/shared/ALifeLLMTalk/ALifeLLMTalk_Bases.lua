@@ -276,7 +276,9 @@ function M.nbFoodAdd(b, pd)
     if pd <= 0 then return 0 end
     if b.ledgerV == nil then M.nbFoodSync(b) end
     local n = math.max(1, tonumber(b.crewN) or 1)
-    local room = math.max(0, n * M.nbCfg.foodCapDays - (tonumber(b.food) or 0))
+    local capD = M.nbCfg.foodCapDays
+    if type(ALifeWinter) == "table" and type(ALifeWinter.capDays) == "function" then local okC, v = pcall(ALifeWinter.capDays); if okC and tonumber(v) then capD = tonumber(v) end end -- winter W2: bigger store in the build-up and winter
+    local room = math.max(0, n * capD - (tonumber(b.food) or 0))
     local add = math.min(pd, room)
     b.rations = (tonumber(b.rations) or 0) + add
     b.food = (tonumber(b.food) or 0) + add
@@ -1314,7 +1316,9 @@ function M.nbStep(b, haven, crew, home, dt, h, far, scan)
     if not b.airport then
         local fromForage = math.min(need, forage)
         if forage > need then
-            local keep = math.max(0, n * cfg.freshCapDays - (tonumber(b.rations) or 0))
+            local freshD = cfg.freshCapDays
+            if type(ALifeWinter) == "table" and type(ALifeWinter.preserveDays) == "function" then local okP, v = pcall(ALifeWinter.preserveDays); if okP and tonumber(v) then freshD = math.max(freshD, tonumber(v)) end end -- winter W2: drying, salting
+            local keep = math.max(0, n * freshD - (tonumber(b.rations) or 0))
             b.rations = (tonumber(b.rations) or 0) + math.min(forage - need, keep)
         end
         local eaten = fromForage + M.nbFoodTake(b, need - fromForage, haven)
@@ -1466,7 +1470,7 @@ end
 -- you and their base: visits, standing, welcome / turned away (Territory), staying the night, merging, raids
 ----------------------------------------------------------------------------------------------------------------
 function M.nbMoraleWord(v) v = tonumber(v) or 50; if v >= 70 then return "high spirits" elseif v >= 45 then return "steady" elseif v >= 25 then return "low" end return "breaking" end
-function M.nbFoodWord(b) local per = (tonumber(b.food) or 0) / math.max(1, b.crewN or 1); if per >= 7 then return "well stocked" elseif per >= 3 then return "enough food" elseif per >= 1 then return "food running low" end return "starving" end
+function M.nbFoodWord(b) local per = (tonumber(b.food) or 0) / math.max(1, b.crewN or 1); if type(b.brain) == "table" and type(b.brain.winter) == "table" and b.brain.winter.stock == true and type(ALifeWinter) == "table" and ALifeWinter.under(b) and per >= 1 then return "stocking up for winter" end; if per >= 7 then return "well stocked" elseif per >= 3 then return "enough food" elseif per >= 1 then return "food running low" end return "starving" end
 function M.nbRepWord(v) v = tonumber(v) or 50; if v >= 75 then return "they like you" elseif v >= 55 then return "friendly to you" elseif v > 40 then return "neutral" elseif v > 20 then return "wary of you" end return "they hate you" end
 function M.nbRep(b, d, why)
     b.rep = clamp((tonumber(b.rep) or 50) + d, 0, 100)

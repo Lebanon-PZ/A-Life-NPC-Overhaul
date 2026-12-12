@@ -9,6 +9,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 - Dec 12 2026: Saves stay smaller: looking at signs, bodies and story items no longer gives every nearby object empty saved data.
 - Dec 12 2026: The AI helper is safer: cloud keys move out of the mod folder, downloads come only from Ollama or Hugging Face, and it asks before sending a report.
 - Dec 12 2026: A background task that keeps failing now switches itself off and names itself in the log, instead of failing every tick.
+- Dec 12 2026: Fixed the "getX of non-table" error in the log when walk-ins arrive or the hourly recruit box runs.
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 

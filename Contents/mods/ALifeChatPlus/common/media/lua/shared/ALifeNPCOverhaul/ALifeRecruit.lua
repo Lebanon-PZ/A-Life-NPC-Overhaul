@@ -170,13 +170,20 @@ function RC.baseFor(player, record, shell)
     if B == nil then return nil end
     local who = B.who(player)
     local best, bestD
-    local x, y = 0, 0
-    local at = shell or player -- no one to measure from (walk-ins, the hourly box): from you
-    pcall(function() x, y = at:getX(), at:getY() end)
+    -- where to measure from: their body, else you (walk-ins, the hourly box pass shell = nil), else the record's
+    -- last known spot. Never call a method on nil, even inside pcall: Kahlua still logs the error to console.txt
+    -- (Workshop reports: "getX of non-table: null" at this line). With nowhere to measure from, no distance pick:
+    -- the first base you can manage is used.
+    local x, y = nil, nil
+    local at = shell or player
+    if at ~= nil then pcall(function() x, y = at:getX(), at:getY() end) end
+    if x == nil and type(record) == "table" and type(record.worldPosition) == "table" then
+        x, y = tonumber(record.worldPosition.x), tonumber(record.worldPosition.y)
+    end
     for _, base in ipairs(B.basesFor(who.key, who.faction, false)) do
         if type(B.canManage) ~= "function" or B.canManage(base, who.key, who.faction, who.admin) then
             local d = 0
-            pcall(function() d = J().Residents.radio.distance(base.id, x, y) or 0 end)
+            if x ~= nil and y ~= nil then pcall(function() d = J().Residents.radio.distance(base.id, x, y) or 0 end) end
             if bestD == nil or d < bestD then best, bestD = base, d end
         end
     end

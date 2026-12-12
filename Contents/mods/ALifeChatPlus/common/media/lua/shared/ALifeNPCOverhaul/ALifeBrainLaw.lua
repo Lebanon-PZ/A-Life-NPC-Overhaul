@@ -412,12 +412,13 @@ function BR.lawApply(b, c, h)
         b.morale = math.max(0, (tonumber(b.morale) or 50) - 2)
     elseif v == "death" then
         local r = K.rec(acc)
+        local notYet = r == nil -- no live record (inside an off-screen A-Life squad): the verdict can't be carried out here
         local okK, dead = false, false
         if r and fn(M, "nbKill") then okK, dead = pcall(M.nbKill, r, "put to death by " .. tostring(b.name) .. " for " .. BR.crimeWords(c)) end
         if okK and dead then
             LS.deaths = LS.deaths + 1; M.nbScanCache = nil
             print("[ALifeBrainLaw] " .. tostring(first(acc)) .. " put to death by " .. tostring(b.name) .. " for " .. tostring(BR.crimeWords(c))) -- a real death: rare, one line each
-        else v = "exile"; c.v = "exile" end
+        else v = "exile"; c.v = "exile"; c.notYet = notYet or nil end
     end
     if v == "exile" and not BR.lawExile(b, acc, c, h) then v = "shun"; c.v = "shun" end
     -- words
@@ -433,6 +434,8 @@ function BR.lawApply(b, c, h)
     local text
     if v == "exile" or v == "chain" or v == "death" then text = string.format(line, c.accN, tostring(b.name), what)
     else text = string.format(line, c.accN, what) end
+    -- a death verdict that couldn't be carried out (no live record) is only a sentence, not a death
+    if c.notYet and v ~= "death" and v ~= "exile" then text = string.format("%s was sentenced to death at %s for %s, but it hasn't been carried out", c.accN, tostring(b.name), what) end
     BR.event(b, text, "law")
     if v == "exile" or v == "death" then
         if fn(BR, "worldAdd") then pcall(BR.worldAdd, { k = c.k == "purge" and "purge" or "law", text = text, x = b.x, y = b.y, ids = { b.id } }) end

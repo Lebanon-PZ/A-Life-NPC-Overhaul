@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- When a group sentences someone to death who can't be reached yet, the news now says it hasn't been carried out instead of claiming it happened.
 - The settings for a group's law killings and executions now say plainly that the deaths are real.
 - A group that turns vengeful after losing its leader now really starts a grudge against whoever hit them.
 - A scout, envoy or war party that isn't part of a group's plan no longer counts as the plan's, so its losses can't call the plan off.

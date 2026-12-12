@@ -67,7 +67,7 @@ function C.store()
     return d
 end
 local function transmit()
-    if type(ModData) == "table" and fn(ModData, "transmit") and ALifeSide.server() then pcall(ModData.transmit, C.MODDATA) end
+    ALifeSide.transmitSoon(C.MODDATA) -- audit M6: once per tick at most
 end
 C.transmit = transmit
 
@@ -332,15 +332,28 @@ function C.hookShared()
     return n
 end
 
+C.CLIENT_RATE = { burst = 10, perSec = 0.2 } -- audit M6: entries one MP client may add: 10 at once, then one per 5 s
+C.AI_LATE_H = 6                               -- audit M6: game hours an entry waits for the AI's telling
 function C.install()
     if C.installed or not fn(ALifeCmd, "onServer") then return C.installed == true end
     local function answer(player) ALifeCmd.reply(player, "chronList", { list = C.view(200), leaders = C.store().leaders }) end
     ALifeCmd.onServer("chronAsk", function(player, a) answer(player) end)
     ALifeCmd.onServer("chronAdd", function(player, a)
         if type(a) ~= "table" or C.KINDS[tostring(a.k)] == nil then return end
+        -- audit M6 (MP server only): a client's entries come in at a camp's pace, not a script's
+        if type(ALifePolicy) == "table" and not ALifePolicy.gate(player, "chronAdd.entry", C.CLIENT_RATE) then return end
         C.add({ k = tostring(a.k), who = a.who, uid = a.uid, what = a.what, by = a.by, byName = a.byName, bias = a.bias })
     end)
-    ALifeCmd.onServer("chronAI", function(player, a) if type(a) == "table" then C.setAI(a.id, a.text) end end)
+    ALifeCmd.onServer("chronAI", function(player, a)
+        if type(a) ~= "table" then return end
+        -- audit M6 (MP server only): the AI's telling fills an entry once, soon after it was written; it never
+        -- rewrites an entry that already has one
+        if ALifeSide.mpServer() then
+            local e = C.byId(num(a.id, -1))
+            if e == nil or e.ai ~= nil or C.hours() - num(e.h, 0) > C.AI_LATE_H then return end
+        end
+        C.setAI(a.id, a.text)
+    end)
     C.installed = true
     return true
 end

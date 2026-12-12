@@ -81,7 +81,7 @@ function B.write(on)
         .. "# Your Windows user name and home folder are replaced with <user> / <home> first.\r\n\r\n"
         .. "enabled=" .. (on and "true" or "false") .. "\r\n"
         .. "answered=yes\r\n\r\n"
-        .. "# Where reports go. Empty = the mod author's Discord (bridge/report_url.txt).\r\n"
+        .. "# Not used: the helper reads bridge\\report_url.txt or this PC's own settings.\r\n"
         .. "url=" .. tostring(kv.url or "") .. "\r\n\r\n"
         .. "# Lines from the end of console.txt to include (0 = none).\r\n"
         .. "console_lines=" .. num(kv.console_lines, 300) .. "\r\n\r\n"
@@ -208,7 +208,7 @@ end
 B.RESULT_TEXT = {
     sent = "Bug report sent. Thanks!",
     limit = "Bug report not sent: today's limit is reached (manual_per_day in Zomboid\\Lua\\alifeai_report.txt).",
-    nourl = "Bug report not sent: no report address (bridge\\report_url.txt is empty).",
+    nourl = "Bug report not sent: no report address is set (bridge\\report_url.txt is empty or missing).",
     failed = "Bug report couldn't be sent ({1}).",
 }
 function B.poll()

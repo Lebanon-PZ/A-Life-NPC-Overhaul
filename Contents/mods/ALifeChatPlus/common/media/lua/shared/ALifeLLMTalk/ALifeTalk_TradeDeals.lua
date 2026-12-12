@@ -305,6 +305,10 @@ if type(ALifeRemote) == "table" and fn(ALifeRemote, "expose") then
     ALifeRemote.expose("trDealAnswer", 2, 3)
     ALifeRemote.expose("trRepay", 1, 2)
 end
+-- audit H6 (MP server only): one deal proposal every few seconds per player, so a client can't pile up deals
+if type(ALifePolicy) == "table" and fn(ALifePolicy, "guardCall") then
+    ALifePolicy.guardCall("trDealPropose", "cooldown", function(player) return ALifePolicy.cooldown(player, "trDealPropose", 5000) end)
+end
 function M.trRepay(groupId, player)
     player = ALifeSide.you(player)
     local ok, why = T.repay(player, tostring(groupId or ""))

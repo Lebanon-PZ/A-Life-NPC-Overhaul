@@ -11,6 +11,12 @@
 # checked again here and only ever goes into a JSON body for Ollama.
 param([string]$Action, [string]$Arg = "", [string]$Id = "0", [string]$LuaDir = "")
 $ErrorActionPreference = "Continue"
+# audit H9: -LuaDir is accepted only inside your own Zomboid folder (never a network path); otherwise it is ignored
+if ($LuaDir) {
+  $zRoot = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE "Zomboid")).TrimEnd('\') + '\'
+  try { $full = [IO.Path]::GetFullPath($LuaDir) } catch { $full = "" }
+  if ($full.StartsWith('\\') -or -not $full.StartsWith($zRoot, [StringComparison]::OrdinalIgnoreCase)) { $LuaDir = "" }
+}
 $lua = if ($LuaDir) { $LuaDir } else { $(& { if ($env:ALIFE_LUA_DIR) { return $env:ALIFE_LUA_DIR }; $z = Join-Path $env:USERPROFILE "Zomboid"; $l = Join-Path $z "Lua"; $m = Join-Path $z "mod_storage\alifechatplus"; if (-not (Test-Path -LiteralPath $m)) { return $l }; $t = { param($d) $n = [datetime]::MinValue; foreach ($f in "ALifeChatPlus_health.txt","alifetalk_settings.txt","alifetalk_request.json","alifeai_ui.txt","alifeai_where.txt") { $p = Join-Path $d $f; if (Test-Path -LiteralPath $p) { $w = (Get-Item -LiteralPath $p).LastWriteTimeUtc; if ($w -gt $n) { $n = $w } } }; $n }; if ((& $t $m) -ge (& $t $l)) { $m } else { $l } }) }
 $here = $PSScriptRoot
 $Ollama = if ($env:ALIFEAI_OLLAMA_TEST) { $env:ALIFEAI_OLLAMA_TEST } else { "http://127.0.0.1:11434" }  # test harness only

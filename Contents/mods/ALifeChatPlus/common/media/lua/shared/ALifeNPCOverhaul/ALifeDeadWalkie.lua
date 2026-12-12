@@ -195,7 +195,18 @@ function DW.answer(player, uid, how)
     return true
 end
 if fn(ALifeCmd, "onServer") then
-    ALifeCmd.onServer("deadWalkieAnswer", function(player, a) if type(a) == "table" then pcall(DW.answer, player, a.uid, a.how) end end)
+    ALifeCmd.onServer("deadWalkieAnswer", function(player, a)
+        if type(a) ~= "table" then return end
+        -- audit L1 (MP server only): one answer every few seconds per player, and you need a two-way radio on you
+        if ALifeSide.mpServer() then
+            if type(ALifePolicy) == "table" and not ALifePolicy.cooldown(player, "deadWalkieAnswer", 5000) then return end
+            local K = ALifeTalkWalkie
+            local r = nil
+            if type(K) == "table" and fn(K, "myRadio") then local ok, v = pcall(K.myRadio, player); if ok then r = v end end
+            if type(r) ~= "table" then return end
+        end
+        pcall(DW.answer, player, a.uid, a.how)
+    end)
 end
 -- the radio window: open calls (flat rows: uid, f, who, stage)
 function DW.view(player)

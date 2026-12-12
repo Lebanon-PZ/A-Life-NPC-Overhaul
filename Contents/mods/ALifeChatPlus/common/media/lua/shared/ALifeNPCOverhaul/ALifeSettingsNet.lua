@@ -13,6 +13,7 @@ ALifeSettingsNet = ALifeSettingsNet or {}
 local N = ALifeSettingsNet
 N.VERSION = ALifeSide.MOD_VERSION
 N.PAGE = 30
+N.MAX_NUMBER = 1000000000 -- audit H1: the largest number an admin can set from a client
 N.CLIENT = { opinionPopup = true, pairPopup = true, sideButtons = true, perfLog = true, perfHooks = true,
     hookOnce = true, stopReAdders = true, eventAddGuard = true, eventAddMax = true, pollTicks = true, fastReplyPoll = true,
     inputLog = true, talkAutoPause = true, fallbackMs = true, lateReplyMs = true, statusCheckMs = true, offlineAfterSec = true }
@@ -82,8 +83,12 @@ function N.apply(player, args)
         local known = false
         for _, x in ipairs(type(m.fileKeys) == "table" and m.fileKeys or {}) do if x == k then known = true end end
         local old = m.settings[k]
+        local tv = type(v)
         if not known then why = "No such setting."
-        elseif old ~= nil and type(old) ~= type(v) then why = "That setting takes a " .. type(old) .. "." end
+        elseif tv ~= "boolean" and tv ~= "number" and tv ~= "string" then why = "That isn't a setting value."
+        elseif old ~= nil and type(old) ~= tv then why = "That setting takes a " .. type(old) .. "."
+        -- audit H1: no setting is a huge number (a wrong one used to reach every client at once)
+        elseif tv == "number" and (v ~= v or v > N.MAX_NUMBER or v < -N.MAX_NUMBER) then why = "That number is out of range." end
     end
     if why then
         N.metrics.refused = N.metrics.refused + 1

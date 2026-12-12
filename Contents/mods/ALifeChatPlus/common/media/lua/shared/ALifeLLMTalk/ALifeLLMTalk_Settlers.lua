@@ -390,6 +390,11 @@ function M.baseAsk(uid, player, how)
     if not M.settlerHome(uid) then return false, "not at the base" end
     local l = listenerOf(uid)
     if l == nil or l.shell == nil then return false, "not around" end
+    -- audit C1: on an MP server only a settler of the sender's own base, asked in person (ALifePolicy: MP only)
+    if player ~= nil and type(ALifePolicy) == "table" and type(ALifePolicy.settlerMine) == "function" and ALifeSide.mpServer()
+        and not (ALifePolicy.settlerMine(player, uid) and ALifePolicy.near(player, uid, ALifePolicy.NEAR)) then
+        return false, "not your settler"
+    end
     local ok, why = M.recruitVerdict(l, player)
     if M.rpPending then M.rpPending[uid] = nil end
     if ok then

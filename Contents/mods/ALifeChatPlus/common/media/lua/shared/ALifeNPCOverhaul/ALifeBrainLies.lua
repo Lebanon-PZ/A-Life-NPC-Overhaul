@@ -357,6 +357,10 @@ function BR.youRumour(player, aboutId, kind)
 end
 M.byRumour = function(aboutId, kind, player) return BR.youRumour(player or ALifeSide.you(), aboutId, kind) end
 if type(ALifeRemote) == "table" and fn(ALifeRemote, "expose") then ALifeRemote.expose("byRumour", 2, 3) end
+-- audit L1 (MP server only): one rumour every few seconds per player
+if type(ALifePolicy) == "table" and fn(ALifePolicy, "guardCall") then
+    ALifePolicy.guardCall("byRumour", "cooldown", function(player) return ALifePolicy.cooldown(player, "byRumour", 5000) end)
+end
 -- the radio menu: "Spread word" about every group your camp knows
 local function installMenu()
     if not fn(M, "rcFill") or M._alcpHooks == nil or M._alcpHooks.brainRumourMenu then return M._alcpHooks and M._alcpHooks.brainRumourMenu == true end

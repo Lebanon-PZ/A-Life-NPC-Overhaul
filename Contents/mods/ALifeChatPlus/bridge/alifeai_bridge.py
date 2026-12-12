@@ -333,7 +333,7 @@ class Bridge:
         if self.cloud:
             self.model = self.cloud["model"]
             log("A-Life AI bridge | %s %s | %s" % ("PLAYER2" if self.cloud["player2"] else "CLOUD",
-                                                  self.cloud["url"], self.lua))
+                                                  C.url_for_log(self.cloud["url"]), self.lua))
             log("Cloud AI set up (no test call, to save credits).")
             return True
         log("A-Life AI bridge | model %s | %s" % (self.model, self.lua))
@@ -418,6 +418,10 @@ class Bridge:
                             req[l[:i]] = l[i + 1:]
                     os.remove(p)
                     did = True
+                    # audit M8: the id becomes part of a file name; any mod can write a request file
+                    if not re.match(r"^[A-Za-z0-9_\-]{1,64}$", req.get("id", "")):
+                        log("request skipped: bad id")
+                        continue
                     self.handle(req)
                 except Exception as e:  # noqa
                     log("request failed: %s" % e)

@@ -296,6 +296,12 @@ M.partyWords = {
 local function anyWord(low, list) for _, w in ipairs(list) do if string.find(low, w, 1, true) then return true end end; return false end
 function M.partyCommand(uid, cmd, player)
     uid = tostring(uid)
+    -- audit C1: on an MP server only the NPC's owner may order them (follow / hold / guard / talk also reach someone
+    -- nobody owns when the sender stands near them). Single player: always allowed (ALifePolicy checks MP only).
+    if player ~= nil and type(ALifePolicy) == "table" and type(ALifePolicy.mayCommand) == "function" and not ALifePolicy.mayCommand(player, uid, cmd) then
+        plog("command " .. tostring(cmd) .. " -> " .. nm(uid) .. ": refused, not this player's to order")
+        return false
+    end
     local P = patch()
     local l = listenerOf(uid)
     if cmd == "follow" or cmd == "hold" or cmd == "guard" then
@@ -662,6 +668,7 @@ if type(ALifeRemote) == "table" then
     local R = ALifeRemote
     R.expose("partyCommand", 2, 3) -- (uid, cmd, player)
     R.expose("baseAsk", 2, 2)      -- (uid, player, how)
+    if type(ALifePolicy) == "table" then ALifePolicy.declare("partyCommand", "owner"); ALifePolicy.declare("baseAsk", "base owner") end -- audit C1
     local KEEP = { uid = true, name = true, hp = true, hurt = true, where = true, atBase = true, here = true, stance = true, order = true,
         hunger = true, thirst = true, gear = true, mood = true }
     R.view("party", function(player)

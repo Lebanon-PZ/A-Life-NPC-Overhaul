@@ -15,6 +15,27 @@ function T.remove(fn)
     for i = #T.list, 1, -1 do if T.list[i] == fn then table.remove(T.list, i) end end
 end
 
+-- audit M11: failures are counted per handler. Each handler's first error is logged with its name; one that fails
+-- maxFails times in a row is switched off for the session (a success in between resets the count).
+T.maxFails = T.maxFails or 5
+T.fails = T.fails or setmetatable({}, { __mode = "k" })
+T.logged = T.logged or setmetatable({}, { __mode = "k" })
+local function nameOf(f)
+    local H = ALifeHealth
+    local l = type(H) == "table" and type(H.labelOf) == "table" and H.labelOf[f] or nil
+    return l and tostring(l) or "unnamed"
+end
+local function fail(f, e)
+    local c = (T.fails[f] or 0) + 1
+    T.fails[f] = c
+    if not T.logged[f] then T.logged[f] = true; print("[ALifeNPCOverhaul] tick handler error (" .. nameOf(f) .. "): " .. tostring(e)) end
+    if c >= T.maxFails then
+        T.remove(f)
+        T.fails[f] = nil
+        print("[ALifeNPCOverhaul] tick handler " .. nameOf(f) .. " failed " .. c .. " times in a row, off for this session: " .. tostring(e))
+    end
+end
+
 local function run()
     local n = #T.list
     if n == 0 then return end
@@ -24,7 +45,11 @@ local function run()
         local f = T.list[T.idx]
         if f then
             local ok, e = pcall(f)
-            if not ok and not T.warned then T.warned = true; print("[ALifeNPCOverhaul] tick handler error: " .. tostring(e)) end
+            if not ok then
+                fail(f, e)
+            elseif T.fails[f] then
+                T.fails[f] = nil
+            end
         end
         done = done + 1
         n = #T.list

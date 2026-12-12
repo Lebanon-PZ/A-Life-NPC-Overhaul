@@ -76,7 +76,7 @@ function G.store()
     d.by = type(d.by) == "table" and d.by or {}
     return d
 end
-local function transmit() if type(ModData) == "table" and fn(ModData, "transmit") and ALifeSide.server() then pcall(ModData.transmit, G.MODDATA) end end
+local function transmit() ALifeSide.transmitSoon(G.MODDATA) end -- audit M6: once per tick at most
 function G.keyOf(player)
     if type(player) == "string" then return player end
     local j = J()
@@ -171,6 +171,27 @@ function G.facts(player, key, people, old)
 end
 
 -- ---------------------------------------------------------------------------------------------- you died
+-- audit H6 / L2 (MP server only): where you died comes from your character on the server when it answers, and the
+-- "what they thought of you" list keeps only people who live at your base, with opinions held to -100..100.
+-- The death itself is still the client's word (it is sent from the client's death event); the server allows one
+-- per game hour per player, as before. Single player: the message passes through unchanged.
+function G.serverFacts(player, a)
+    if not (player ~= nil and ALifeSide.mpServer()) or type(a) ~= "table" then return a end
+    local f = { name = a.name, z = a.z }
+    local ok, x, y, z = pcall(function() return player:getX(), player:getY(), player:getZ() end)
+    if ok and tonumber(x) and tonumber(y) then f.x, f.y, f.z = math.floor(x), math.floor(y), math.floor(tonumber(z) or 0) else f.x, f.y = a.x, a.y end
+    f.old = {}
+    local key = G.keyOf(player)
+    local base = key and G.baseOf(key) or nil
+    if base ~= nil and type(a.old) == "table" then
+        for _, r in ipairs(G.residents(base) or {}) do
+            local u = type(r) == "table" and r.uid ~= nil and tostring(r.uid) or nil
+            local v = u and tonumber(a.old[u]) or nil
+            if v ~= nil and v == v then f.old[u] = math.max(-100, math.min(100, math.floor(v))) end
+        end
+    end
+    return f
+end
 -- a = { name, x, y, z, old = { [uid] = opinion } } from the client (it saw it). Returns the legacy row or nil, why
 function G.died(player, a)
     if not G.on() then return nil, "off" end
@@ -288,7 +309,7 @@ end
 
 function G.install()
     if G.installed or not fn(ALifeCmd, "onServer") then return G.installed == true end
-    ALifeCmd.onServer("legacyDied", function(player, a) local row, why = G.died(player, a); ALifeCmd.reply(player, "legacyState", { row = G.view(row), why = why, ev = "died" }) end)
+    ALifeCmd.onServer("legacyDied", function(player, a) local row, why = G.died(player, G.serverFacts(player, a)); ALifeCmd.reply(player, "legacyState", { row = G.view(row), why = why, ev = "died" }) end)
     ALifeCmd.onServer("legacyAsk", function(player, a) local ok, why = G.ask(player); ALifeCmd.reply(player, "legacyState", { row = G.view(G.of(G.keyOf(player))), ok = ok, why = why, ev = "ask" }) end)
     ALifeCmd.onServer("legacyKin", function(player, a) local ok, why = G.kinClaim(player); ALifeCmd.reply(player, "legacyState", { row = G.view(G.of(G.keyOf(player))), ok = ok, why = why, ev = "kin" }) end)
     ALifeCmd.onServer("legacyPull", function(player, a) ALifeCmd.reply(player, "legacyState", { row = G.view(G.of(G.keyOf(player))), ev = "pull" }) end)

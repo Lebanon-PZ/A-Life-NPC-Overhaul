@@ -95,8 +95,10 @@ function M.knownNpcs(player)
     local key = fn(pa.NpcOpinion, "keyOf") and pa.NpcOpinion.keyOf(player) or nil
     local keymem = bucket("keymem")
     pa.ActorRegistry.each(function(rec)
+        -- audit M2: on an MP server the camp-wide memory and book don't make someone "known" to every player; only
+        -- A-Life's own record of meeting you does (single player: as before)
         local known = (key ~= nil and fn(pa.NpcOpinion, "rowOf") and pa.NpcOpinion.rowOf(rec, key) ~= nil)
-            or keymem[tostring(rec.uid)] ~= nil or type(bucket("book")[tostring(rec.uid)]) == "table"
+            or (not ALifeSide.mpServer() and (keymem[tostring(rec.uid)] ~= nil or type(bucket("book")[tostring(rec.uid)]) == "table"))
         if known then
             local v, label = M.opinionView(rec, player)
             local name = fn(pa.Names, "shown") and fn(pa.Speech, "playerKey") and pa.Names.shown(rec, pa.Speech.playerKey(player))
@@ -116,7 +118,8 @@ function M.knownNpcs(player)
         for _, uid in ipairs(okG and ghosts or {}) do
             local e = bucket("book")[uid]
             local g = M.ghostRecord and M.ghostRecord(uid) or nil
-            if type(e) == "table" and g then
+            -- audit M2: on an MP server a person A-Life dropped is listed only for players the book's copy names
+            if type(e) == "table" and g and (not ALifeSide.mpServer() or (type(ALifePolicy) == "table" and ALifePolicy.knows(player, uid))) then
                 out[#out + 1] = { uid = uid, name = tostring(e.name or "Someone"), value = tonumber(e.value) or 0, label = e.label,
                     dead = e.dead == true, record = g, away = not e.dead, ghost = true }
             end
@@ -137,6 +140,30 @@ function M.knownNpcs(player)
         return tostring(a.uid) < tostring(b.uid)
     end)
     return out
+end
+
+-- audit M2: the people book for an MP client, one page at a time (rows: uid, name, value, label, dead, away, ghost).
+-- The whole list is worked out at most once every 2.5 s per player and pages are cut from it. Returns rows, total.
+M.BOOK_PAGE = 30
+M._bookPages = M._bookPages or {}
+function M.knownNpcsPage(page, player)
+    page = math.max(1, math.floor(tonumber(page) or 1))
+    local key = type(ALifeSide) == "table" and ALifeSide.keyOf(player) or nil
+    key = key and tostring(key) or "?"
+    local now = nowMs()
+    local c = M._bookPages[key]
+    if c == nil or now - c.at > 2500 or now < c.at then
+        local rows = {}
+        for _, n in ipairs(M.knownNpcs(player)) do
+            rows[#rows + 1] = { uid = n.uid, name = n.name, value = n.value, label = n.label, dead = n.dead or nil, away = n.away or nil, ghost = n.ghost or nil }
+        end
+        c = { at = now, rows = rows }
+        M._bookPages[key] = c
+    end
+    local out = {}
+    local from = (page - 1) * M.BOOK_PAGE + 1
+    for i = from, math.min(#c.rows, from + M.BOOK_PAGE - 1) do out[#out + 1] = c.rows[i] end
+    return out, #c.rows
 end
 
 ----------------------------------------------------------------------------------------------------------------

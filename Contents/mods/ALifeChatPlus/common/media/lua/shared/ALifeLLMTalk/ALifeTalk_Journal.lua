@@ -169,6 +169,12 @@ function M.jnMark(id, player)
 end
 function M.jnFlush()
     if #M.jnQueue == 0 then return 0 end
+    -- audit M13: a server has no paper map to draw on, so its queue was never emptied; MP marks reach players
+    -- through ALifeSide.outMark instead. Drop what was queued here.
+    if type(ALifeSide) == "table" and type(ALifeSide.mpServer) == "function" and ALifeSide.mpServer() then
+        M.jnQueue = {}
+        return 0
+    end
     local map = ISWorldMap_instance
     if map == nil or map.mapAPI == nil then return 0 end
     local n = 0

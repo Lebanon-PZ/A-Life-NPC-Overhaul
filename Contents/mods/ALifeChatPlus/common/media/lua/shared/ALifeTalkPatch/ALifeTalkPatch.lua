@@ -455,6 +455,10 @@ function P.findSpot(player, rmin, rmax)
             local ok, sq = pcall(function() return cell:getGridSquare(x, y, math.floor(pz or 0)) end)
             local free = false
             if ok and sq ~= nil then pcall(function() free = sq:isFree(false) == true end) end
+            -- Dec 12: above ground a free square can be open air (next to a wall, off a roof): warps fell from there
+            if free and ALifeLedgeGuard and ALifeLedgeGuard.standable and math.floor(pz or 0) >= 1 then
+                free = ALifeLedgeGuard.standable(sq)
+            end
             if free then
                 local behind = dx * fx + dy * fy < 0
                 if behind then return { x = x + 0.5, y = y + 0.5, z = math.floor(pz or 0) } end
@@ -1138,23 +1142,45 @@ function P.weatherNow()
     pcall(function() local c = getClimateManager(); if c and c.getDayLightStrength then w.dark = (tonumber((c:getDayLightStrength())) or 1) < 0.25 end end)
     return w
 end
-function P.zombiesNear(x, y, tiles)
+-- Zombies within `tiles` of (x, y): count, centre x, centre y (0, nil, nil when none). Same box as always
+-- (|dx| and |dy| <= tiles). A-Life 1.5.5 review: it reads the squares around the spot (cell:getGridSquare, each
+-- square's moving objects) instead of the first 600 entries of the cell's zombie list, which in a big loaded cell could
+-- miss a horde right next to an NPC. One floor: z (default 0; the old list scan didn't look at floors at all).
+-- Cost: (2 * tiles + 1)^2 getGridSquare calls (6 tiles = 169, 12 = 625, 18 = 1369, 22 = 2025, 30 = 3721), plus one
+-- getMovingObjects per loaded square and a few calls per moving object found; squares that aren't loaded cost one call.
+function P.zombiesNear(x, y, tiles, z)
+    x, y, tiles = tonumber(x), tonumber(y), tonumber(tiles)
+    if x == nil or y == nil or tiles == nil or tiles < 0 then return 0, nil, nil end
+    if type(getCell) ~= "function" or type(instanceof) ~= "function" then return 0, nil, nil end
     local n, cx, cy = 0, 0, 0
     pcall(function()
-        local zs = getCell():getZombieList()
-        for i = 0, math.min(zs:size(), 600) - 1 do
-            local zb = zs:get(i)
-            if zb ~= nil and not zb:isDead() then
-                local zx, zy = zb:getX(), zb:getY()
-                if math.abs(zx - x) <= tiles and math.abs(zy - y) <= tiles then
-                    -- v1.3: A-Life's NPCs are IsoZombies too - don't count living people as the dead
-                    local person = false
-                    local pa = PA()
-                    if pa and fn(pa.Speech, "variable") then
-                        local v = pa.Speech.variable(zb, "ALifeUID")
-                        person = v ~= nil and tostring(v) ~= ""
+        local cell = getCell()
+        if cell == nil then return end
+        local pa = PA()
+        local variable = (pa and fn(pa.Speech, "variable")) and pa.Speech.variable or nil
+        local fz = math.floor(tonumber(z) or 0)
+        local x0, x1 = math.floor(x - tiles), math.floor(x + tiles)
+        local y0, y1 = math.floor(y - tiles), math.floor(y + tiles)
+        for sx = x0, x1 do
+            for sy = y0, y1 do
+                local sq = cell:getGridSquare(sx, sy, fz)
+                local objs = sq ~= nil and sq:getMovingObjects() or nil
+                if objs ~= nil then
+                    for i = 0, objs:size() - 1 do
+                        local zb = objs:get(i)
+                        if zb ~= nil and instanceof(zb, "IsoZombie") and not zb:isDead() then
+                            local zx, zy = zb:getX(), zb:getY()
+                            if math.abs(zx - x) <= tiles and math.abs(zy - y) <= tiles then
+                                -- v1.3: A-Life's NPCs are IsoZombies too - don't count living people as the dead
+                                local person = false
+                                if variable ~= nil then
+                                    local v = variable(zb, "ALifeUID")
+                                    person = v ~= nil and tostring(v) ~= ""
+                                end
+                                if not person then n, cx, cy = n + 1, cx + zx, cy + zy end
+                            end
+                        end
                     end
-                    if not person then n, cx, cy = n + 1, cx + zx, cy + zy end
                 end
             end
         end
@@ -1166,9 +1192,9 @@ end
 -- why this actor should get inside now (nil = no reason)
 function P.shelterReason(record, shell, w, hod)
     local s = P.settings.shelter
-    local x, y = pos(shell)
+    local x, y, z = pos(shell)
     if s.horde then
-        local n = P.zombiesNear(x, y, s.hordeTiles)
+        local n = P.zombiesNear(x, y, s.hordeTiles, z)
         if n >= s.hordeN then return "horde" end
     end
     if s.storm and (w.storm or (tonumber(w.rain) or 0) > 0.75) then return "storm" end
@@ -1304,9 +1330,9 @@ function P.groupTick(player)
             seen[gid] = true
             local leader, members = P.leaderOf(uid)
             local lsh = leader and shellOf(leader)
-            local lx, ly = pos(lsh)
+            local lx, ly, lz = pos(lsh)
             if lx and #members >= 2 and (lx - px) ^ 2 + (ly - py) ^ 2 <= 60 ^ 2 and now >= (P.commandAt[gid] or 0) then
-                local n, zx, zy = P.zombiesNear(lx, ly, P.settings.orders.dangerTiles)
+                local n, zx, zy = P.zombiesNear(lx, ly, P.settings.orders.dangerTiles, lz)
                 local kind = nil
                 if n >= P.settings.shelter.hordeN then kind = "fall_back"
                 elseif n >= 4 and engaged(leader) then kind = "cover_me"
@@ -1793,8 +1819,8 @@ function P.activityYield(uid, a, player)
     if a.owned then
         if P.owner(uid) ~= "activity" then return "taken over" end
     elseif P.orderedBy(uid) ~= "activity" then return "order" end
-    local x, y = pos(sh)
-    if P.zombiesNear and P.zombiesNear(x, y, P.settings.activity.zombieTiles) > 0 then return "zombies" end
+    local x, y, z = pos(sh)
+    if P.zombiesNear and P.zombiesNear(x, y, P.settings.activity.zombieTiles, z) > 0 then return "zombies" end
     if player ~= nil and fn(pa.Relations, "playerStance") then
         local ok, st = pcall(pa.Relations.playerStance, r, player)
         if ok and st == "hostile" then return "hostile" end
@@ -2493,12 +2519,12 @@ function P.ownDanger(uid, actor, shell, c, now, kind)
         local ok, busy = pcall(pa.Talk.busy, actor, now)
         if ok and busy then return "fighting / fleeing" end
     end
-    local x, y = pos(shell)
+    local x, y, z = pos(shell)
     -- only an idle activity looks this far (the person is sitting about); a companion on the move, a listener, a resident
     -- keep the close rule
     local tiles = ((c and c.kind) or kind) == "activity" and P.ownDangerTiles() or P.settings.own.dangerTiles
     if tiles < P.settings.own.dangerTiles then tiles = P.settings.own.dangerTiles end
-    if x and P.zombiesNear and P.zombiesNear(x, y, tiles) > 0 then return "zombies within " .. tiles .. " tiles" end
+    if x and P.zombiesNear and P.zombiesNear(x, y, tiles, z) > 0 then return "zombies within " .. tiles .. " tiles" end
     local h = healthOf(shell)
     if h and c and c.hp then
         if h < c.hp - P.settings.own.hurtDrop then return "got hurt" end
@@ -2653,6 +2679,22 @@ function P.releaseAll(why) for uid in pairs(P.own.claims) do P.release(uid, why 
 local function moveTo(uid, c, actor, shell, tx, ty, tz, pace, tol, now)
     local x, y = pos(shell)
     if x == nil then return "stuck" end
+    -- Dec 12 ledge fix: above ground, never send anyone to a square with no floor (follow / approach targets are
+    -- 1.5 tiles off the player, and near a roof edge that was open air: A-Life steered straight at it and they fell).
+    -- After the ledge guard stopped them, wait out its hold instead of re-sending the same move at once.
+    local LG = ALifeLedgeGuard
+    if LG and LG.safeSpot then
+        if LG.holding and LG.holding(uid) then return "moving" end
+        if math.floor((tonumber(tz) or 0) + 0.05) >= 1 then
+            local sx, sy, sz = LG.safeSpot(tx, ty, tz, 3)
+            if sx == nil then
+                c.fails = (c.fails or 0) + 1
+                if c.fails >= P.settings.own.pathFails then return "stuck" end
+                return "moving"
+            end
+            tx, ty, tz = sx, sy, sz
+        end
+    end
     local dx, dy = (tx + 0.5) - x, (ty + 0.5) - y
     if dx * dx + dy * dy <= (tol or 1.5) ^ 2 then cancelMove(uid, c, actor); return "here" end
     local same = c.goal and math.abs(c.goal.x - tx) <= 1 and math.abs(c.goal.y - ty) <= 1 and c.goal.pace == pace

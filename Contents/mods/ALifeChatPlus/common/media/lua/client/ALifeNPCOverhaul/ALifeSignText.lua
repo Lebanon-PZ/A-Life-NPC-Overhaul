@@ -17,8 +17,15 @@ local function eachOf(coll, fn)
 end
 
 -- the words on a sign item, or nil if it isn't one
+-- audit M12: hasModData() first; getModData() would make (and maybe save) an empty table on every item it looks at
+local function readMd(o)
+    local ok, md = pcall(function() if o:hasModData() then return o:getModData() end return nil end)
+    return ok, md
+end
+S.readMd = readMd
 function S.textOf(item)
-    local ok, md = pcall(function() return item:getModData() end)
+    if item == nil then return nil end
+    local ok, md = readMd(item)
     if not ok or type(md) ~= "table" or not md.ALifeSign then return nil end
     if type(md.ALifeSignText) == "string" and md.ALifeSignText ~= "" then return md.ALifeSignText end
     local n = item:getName()
@@ -27,7 +34,8 @@ end
 
 -- the words on a sign tile, or nil
 function S.tileText(obj)
-    local ok, md = pcall(function() return obj:getModData() end)
+    if obj == nil then return nil end
+    local ok, md = readMd(obj)
     if not ok or type(md) ~= "table" or not md.ALifeSign then return nil end
     if type(md.ALifeSignText) == "string" and md.ALifeSignText ~= "" then return md.ALifeSignText end
     return nil
@@ -94,7 +102,8 @@ local function toScreen(x, y, z, pn, player)
     return nil
 end
 
-function S.draw()
+-- audit M12: the scan runs from OnTick (S.tick), not from the draw hook; drawing only walks the cache
+function S.tick()
     local player = getPlayer and getPlayer()
     if player == nil then return end
     local t = nowMs()
@@ -109,6 +118,11 @@ function S.draw()
             if not S.warned then S.warned = true; print(TAG .. " scan failed: " .. tostring(err)) end
         end
     end
+end
+function S.draw()
+    local player = getPlayer and getPlayer()
+    if player == nil then return end
+    if not S.ticking then S.tick() end -- no OnTick hook (should not happen): scan here as before
     if #S.cache == 0 then return end
     local pn = player:getPlayerNum()
     local tm = getTextManager()
@@ -127,6 +141,13 @@ function S.draw()
     end
 end
 
+if Events ~= nil and Events.OnTick ~= nil then
+    S.ticking = true
+    ALifeHealth.add(Events.OnTick, "ALifeSignTextScan", function()
+        local ok, err = pcall(S.tick)
+        if not ok and not S.tickWarned then S.tickWarned = true; print(TAG .. " scan tick failed: " .. tostring(err)) end
+    end)
+end
 if Events ~= nil and Events.OnPostUIDraw ~= nil then
     ALifeHealth.add(Events.OnPostUIDraw, "ALifeSignText", function()
         local ok, err = pcall(S.draw)

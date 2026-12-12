@@ -4,8 +4,11 @@
 # When a mod feature switches itself off after an error, the game writes it into Zomboid\Lua\ALifeChatPlus_health.txt.
 # If enabled, this sends that file + the end of console.txt to a Discord webhook: a short message and two attachments.
 # Windows user name and home folder become <user> / <home> first. At most max_per_day a day, and only when the list
-# of features that turned off changed since the last report. Webhook: url= in alifeai_report.txt, else the first
-# line of bridge\report_url.txt (the author's; a new mod update can swap it if it gets abused). Empty = nothing sent.
+# of features that turned off changed since the last report. Audit H2/M5: the report address is never shipped with
+# the mod and never read from the game-written alifeai_report.txt (any mod can write that file); url= in
+# alifeai_report.txt is ignored. The address comes from, in this order: 1) the ALIFE_REPORT_URL environment variable,
+# 2) the first line of %APPDATA%\ALifeNPCOverhaul\report_url.txt, 3) the first line of bridge\report_url.txt in the
+# mod folder. None set = nothing is sent (state "nourl").
 
 function Rep-Cfg([string]$path) {
   $cfg = @{}
@@ -34,13 +37,41 @@ function Rep-Scrub([string]$text, [string]$homeDir, [string]$user) {
     foreach ($h in @($homeDir, $homeDir.Replace("\", "/"), $homeDir.Replace("/", "\"))) { $text = $text.Replace($h, "<home>") }
   }
   if ($user -and $user.Length -ge 3) { $text = [regex]::Replace($text, [regex]::Escape($user), "<user>", "IgnoreCase") }
+  # audit M5: also hide IP addresses, Steam ids and server names (console.txt holds other players' and servers' details)
+  $text = [regex]::Replace($text, '\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b', "<ip>")
+  $text = [regex]::Replace($text, '(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?)(?![\w:])', "<ip>")
+  $text = [regex]::Replace($text, '\b7656119\d{10}\b', "<steamid>")
+  $text = [regex]::Replace($text, '(?i)(-?server\s*name\s*[=:]?\s*)\S+', '${1}<server>')
   return $text
 }
+# audit M5: the daily counters live in this PC's settings folder, not the Lua folder any mod can write
+function Rep-StateFile([string]$luaDir, [string]$name) {
+  $d = $luaDir
+  if ($env:APPDATA) {
+    $d = Join-Path $env:APPDATA "ALifeNPCOverhaul"
+    try { if (-not (Test-Path -LiteralPath $d)) { [void](New-Item -ItemType Directory -Path $d -Force) } } catch { $d = $luaDir }
+  }
+  return (Join-Path $d $name)
+}
+# audit M5: the helper itself asks before each report leaves this PC. No answer in 60 s, or No, means not sent.
+# $script:RepConfirm can be set to a scriptblock in tests.
+function Rep-Confirm([string]$what) {
+  if ($script:RepConfirm) { return [bool](& $script:RepConfirm $what) }
+  try {
+    $msg = "A-Life NPC Overhaul wants to send a bug report to the mod author.`n`n" + $what + "`n`nIt includes the end of console.txt (your user name, IP addresses and Steam ids are removed). Send it?"
+    return ((New-Object -ComObject WScript.Shell).Popup($msg, 60, "A-Life NPC Overhaul: send bug report?", 4 + 32 + 4096) -eq 6)
+  } catch { return $false }
+}
 function Rep-Url($cfg, [string]$bridgeDir) {
-  $u = [string]$cfg["url"]
-  if (-not $u) {
+  # $cfg is kept for callers and is never read for the address (audit H2/M5); $bridgeDir is only used for the last-resort file
+  $u = [string]$env:ALIFE_REPORT_URL
+  if (-not $u -and $env:APPDATA) {
+    try { $u = [string](Get-Content -LiteralPath (Join-Path (Join-Path $env:APPDATA "ALifeNPCOverhaul") "report_url.txt") -TotalCount 1 -Encoding UTF8) } catch { $u = "" }
+  }
+  if (-not $u -and $bridgeDir) {
     try { $u = [string](Get-Content -LiteralPath (Join-Path $bridgeDir "report_url.txt") -TotalCount 1 -Encoding UTF8) } catch { $u = "" }
   }
+  if (-not $u) { return "" }
   $u = $u.Trim()
   if ($u -notmatch '^https://') { return "" }
   return $u
@@ -149,7 +180,7 @@ function Send-ManualReport([string]$luaDir, [string]$bridgeDir, [string]$helperV
   $cfg = Rep-Cfg (Join-Path $luaDir "alifeai_report.txt"); if ($cfg -eq $null) { $cfg = @{} }
   $url = Rep-Url $cfg $bridgeDir
   if (-not $url) { Rep-Result $luaDir $id "nourl" "no report address set"; return "nourl" }
-  $sp = Join-Path $luaDir "alifeai_report_manual_state.json"
+  $sp = Rep-StateFile $luaDir "alifeai_report_manual_state.json"
   $st = $null; try { $st = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
   $day = (Get-Date -Format "yyyy-MM-dd")
   $sent = 0; if ($st -ne $null -and $st.day -eq $day) { $sent = [int]$st.count }
@@ -171,6 +202,7 @@ function Send-ManualReport([string]$luaDir, [string]$bridgeDir, [string]$helperV
   if (-not $short) { $short = "(no note)" }
   $title = Rep-Scrub ("Report: " + $short + " (mod " + $ver + ")") $homeDir $user
   if ($title.Length -gt 100) { $title = $title.Substring(0, 97) + "..." }
+  if (-not (Rep-Confirm ("Your note: " + $short))) { Rep-Result $luaDir $id "failed" "not confirmed on this PC"; return "failed" }
   $res = Rep-Send $url $content $files $title $post
   if (-not $res.ok) {
     if (Get-Command HLog -ErrorAction SilentlyContinue) { HLog ("manual bug report not sent: " + $res.err) }
@@ -199,7 +231,7 @@ function Send-BugReport([string]$luaDir, [string]$bridgeDir, [string]$helperVer,
   $offs = Rep-Offs $health
   if (-not $offs) { return $null }
   $digest = Rep-Sha1 $offs
-  $sp = Join-Path $luaDir "alifeai_report_state.json"
+  $sp = Rep-StateFile $luaDir "alifeai_report_state.json"
   $st = $null; try { $st = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
   if ($st -ne $null -and $st.last -eq $digest) { return $null }
   $day = (Get-Date -Format "yyyy-MM-dd")
@@ -212,6 +244,12 @@ function Send-BugReport([string]$luaDir, [string]$bridgeDir, [string]$helperVer,
   if ($console) { $files += @{ name = "console.txt"; text = (Rep-Scrub $console $homeDir $user) } }
   $content = Rep-Scrub (Rep-Content $health $offs $helperVer $aiState) $homeDir $user
   $title = Rep-Scrub (Rep-Title $health $offs) $homeDir $user
+  if (-not (Rep-Confirm ("Some mod features turned themselves off: " + $title))) {
+    # remember the answer for this list, so a No is not asked again every minute
+    $new = [ordered]@{ last = $digest; day = $day; count = $sent }
+    try { [IO.File]::WriteAllText($sp, ($new | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false))) } catch {}
+    return $false
+  }
   $res = Rep-Send $url $content $files $title $post
   $ok = $res.ok; $err = $res.err
   if ($err) {

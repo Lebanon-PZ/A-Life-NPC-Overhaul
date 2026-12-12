@@ -159,8 +159,13 @@ def entry_text(e):
     return f"{who} said \"{_one(e.get('x'), 120)}\""
 
 
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+
+
 def sanitize(value, limit=80):
     s = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value or "").strip())[:limit].strip("._")
+    if s.split(".", 1)[0].upper() in _WIN_RESERVED:  # audit L6: Windows can't make files named CON, NUL...
+        s = "_" + s
     return s or "unknown"
 
 
@@ -188,9 +193,33 @@ class Memory:
     def path(self, world, uid):
         return os.path.join(self.root, sanitize(world or "default"), sanitize(uid) + ".json")
 
+    # audit M13: the cache kept every NPC file ever loaded for the life of the bridge. Past MAX_CACHED it now drops
+    # the least recently used files that have nothing waiting to be saved or summarized (they are on disk and load
+    # again when needed). The newest KEEP_RECENT are never dropped, so a request that loads several NPCs keeps them all.
+    MAX_CACHED = 400
+    KEEP_RECENT = 64
+
+    def _evict(self):
+        over = len(self.cache) - self.MAX_CACHED
+        if over <= 0:
+            return 0
+        drop = []
+        candidates = list(self.cache.keys())[:max(0, len(self.cache) - self.KEEP_RECENT)]
+        for path in candidates:
+            if len(drop) >= over + self.MAX_CACHED // 4:
+                break
+            if path in self.dirty or path in self.todo:
+                continue
+            drop.append(path)
+        for path in drop:
+            self.cache.pop(path, None)
+        return len(drop)
+
     def load(self, world, uid, name=None):
         p = self.path(world, uid)
-        data = self.cache.get(p)
+        data = self.cache.pop(p, None)  # re-inserted below: most recently used goes last
+        if data is not None:
+            self.cache[p] = data
         if data is None:
             try:
                 with open(p, "r", encoding="utf-8") as f:
@@ -201,6 +230,7 @@ class Memory:
                 data = {"v": 1, "uid": str(uid), "world": str(world or "default"), "name": name or "",
                         "summary": "", "facts": [], "folded": 0, "total": 0, "entries": []}
             self.cache[p] = data
+            self._evict()
         if name and not data.get("name"):
             data["name"] = name
         return p, data

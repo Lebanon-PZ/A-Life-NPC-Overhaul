@@ -583,6 +583,7 @@ C.TALK_LINES = { yes = { "...Fine. Go. Before I change my mind.", "Get out of he
     no = { "Nice try.", "Sit down and shut up.", "Not a chance." }, never = { "Orders. You work, then you go." },
     help_yes = { "Alright, hold still... there. Don't make me regret it.", "Fine. Just this once." }, help_no = { "Do it yourself." } }
 local function pick(l) return l[roll(#l) + 1] end
+C.TALK_COOLDOWN_MS = 5000
 -- { uid, ask = "free" | "hands" }
 function C.serverTalk(player, args)
     local s = C.stateOf(player)
@@ -702,7 +703,11 @@ end
 
 if fn(ALifeCmd, "onServer") then
     ALifeCmd.onServer("captureLastStand", function(p, a) return C.serverLastStand(p, a) end)
-    ALifeCmd.onServer("captureTalk", function(p, a) return C.serverTalk(p, a) end)
+    ALifeCmd.onServer("captureTalk", function(p, a)
+        -- audit H6: one plea every few seconds per player (each "let me go" is a roll to go free); MP server only
+        if type(ALifePolicy) == "table" and not ALifePolicy.cooldown(p, "captureTalk", C.TALK_COOLDOWN_MS) then return nil end
+        return C.serverTalk(p, a)
+    end)
     ALifeCmd.onServer("captureRule", function(p, a) if type(a) == "table" and C.setRule(p, a.rule) then ALifeCmd.reply(p, "captureRuleSet", { rule = a.rule, text = C.RULES[a.rule] }) end end)
     ALifeCmd.onServer("captureGetRule", function(p) ALifeCmd.reply(p, "captureRuleSet", { rule = C.rule(p), text = C.RULES[C.rule(p)] }) end)
 end

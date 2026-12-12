@@ -8,3 +8,5 @@
 __pycache__/
 *.pyc
 *.zip
+# the bug-report webhook address must never be committed again
+/Contents/mods/ALifeChatPlus/bridge/report_url.txt

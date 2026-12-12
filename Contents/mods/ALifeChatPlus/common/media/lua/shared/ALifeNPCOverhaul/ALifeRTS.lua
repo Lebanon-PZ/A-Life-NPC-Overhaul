@@ -105,6 +105,8 @@ function RT.order(player, uid, orderId, x, y, z)
     end
     if RT.isResident(uid) then
         if not o.res then return false, "resident" end
+        -- audit C1: on an MP server only a resident of the sender's own base (ALifePolicy: MP only)
+        if type(ALifePolicy) == "table" and type(ALifePolicy.settlerMine) == "function" and not ALifePolicy.settlerMine(player, uid) then return false, "refused" end
         local P = ALifeTalkPatch
         if not fn(P, "order") then return false, "error" end
         local ok, done, why = pcall(P.order, uid, "hold", pt, RT.num("rtsResidentMin") * 60000, "rts", player)
@@ -130,6 +132,7 @@ do
     local m = M()
     if type(m) == "table" then m.rtsOrder = RT.exposed end
     if fn(ALifeRemote, "expose") then ALifeRemote.expose("rtsOrder", 5, 6) end
+    if type(ALifePolicy) == "table" then ALifePolicy.declare("rtsOrder", "owner") end -- audit C1: companions + own residents
 end
 print("[ALifeRTS] ready " .. tostring(ALifeSide.MOD_VERSION) .. ": point orders from the RTS select (companions: A-Life orders; residents: hold there)")
 return RT

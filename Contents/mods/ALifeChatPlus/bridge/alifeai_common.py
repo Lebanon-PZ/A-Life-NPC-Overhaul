@@ -133,6 +133,22 @@ def valid_model(m):
         and not re.match(r"^[-/]", m)
 
 
+def url_for_log(url):
+    """Audit L6: only scheme and host go in logs (no path, query or user:password)."""
+    try:
+        import urllib.parse as _up
+        u = _up.urlsplit(str(url or ""))
+        return "%s://%s" % (u.scheme or "?", u.hostname or "?")
+    except Exception:
+        return "?"
+
+
+def model_source_ok(m):
+    """Audit M10: downloads only from Ollama's own library or Hugging Face (hf.co/...), never another server."""
+    first = str(m or "").split("/", 1)[0].lower() if "/" in str(m or "") else ""
+    return not re.search(r"[.:]", first) or first in ("hf.co", "huggingface.co", "registry.ollama.ai")
+
+
 def read_model(lua=None):
     m = setting("model", None, lua)
     if m and valid_model(m):
@@ -152,6 +168,75 @@ def is_player2(cfg):
     return re.match(r"^https?://(127\.0\.0\.1|localhost):4315(/|$)", u) is not None
 
 
+# ---- audit H10: where the cloud key may go, and where it is kept ------------------------------------------------
+# The game writes alifeai_cloud.txt in its Lua folder, which every mod can read and write. So:
+#  * the address must be https to a known provider, or http(s) to this PC (LM Studio, Player2). More providers can be
+#    allowed in <data dir>/cloud_hosts.txt (one host name a line), a folder the game's mods cannot reach.
+#  * a key typed in the game is moved to <data dir>/cloud_key.txt and the game's file keeps key=saved.
+CLOUD_HOSTS = ("openrouter.ai", "api.openai.com", "api.groq.com", "api.deepseek.com", "api.mistral.ai")
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+KEY_SAVED = "saved"
+
+
+def cloud_hosts():
+    hosts = set(CLOUD_HOSTS)
+    try:
+        with open(os.path.join(data_dir(), "cloud_hosts.txt"), encoding="utf-8-sig") as f:
+            for line in f:
+                h = line.strip().lower()
+                if h and not h.startswith("#") and re.match(r"^[a-z0-9.\-]{1,253}$", h):
+                    hosts.add(h)
+    except OSError:
+        pass
+    return hosts
+
+
+def cloud_url_ok(url):
+    """True for https://<allowed host>/... or http(s)://127.0.0.1|localhost[:port]/... (this PC)."""
+    try:
+        import urllib.parse
+        u = urllib.parse.urlsplit(str(url or "").strip())
+        host = (u.hostname or "").lower()
+    except ValueError:
+        return False
+    if u.username or u.password or not host:
+        return False
+    if host in LOCAL_HOSTS:
+        return u.scheme in ("http", "https")
+    return u.scheme == "https" and host in cloud_hosts()
+
+
+def cloud_key(lua, key):
+    """The real key: moves one typed in the game out of the Lua folder (the file then says key=saved)."""
+    path = os.path.join(data_dir(), "cloud_key.txt")
+    key = (key or "").strip()
+    if key and key != KEY_SAVED:
+        try:
+            os.makedirs(data_dir(), exist_ok=True)
+            if write_atomic(path, key + "\n"):
+                rewrite_key_line(os.path.join(lua, "alifeai_cloud.txt"))
+        except OSError:
+            pass
+        return key
+    if key == KEY_SAVED:
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                return f.readline().strip()
+        except OSError:
+            return ""
+    return ""
+
+
+def rewrite_key_line(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return False
+    out = [("key=" + KEY_SAVED) if re.match(r"^\s*key\s*=", l) else l.rstrip("\r") for l in lines]
+    return write_atomic(path, "\n".join(out))
+
+
 def load_cloud(lua=None):
     """Zomboid/Lua/alifeai_cloud.txt -> {} when off; else url, key, model, cap, background, player2.
     Player2 needs no key and no model (the app picks it)."""
@@ -163,12 +248,19 @@ def load_cloud(lua=None):
     url = (c.get("url") or (P2_URL if p2 else "")).rstrip("/")
     if not url or (not p2 and (not c.get("key") or not c.get("model"))):
         return {}
+    if not cloud_url_ok(url):  # audit H10
+        print("cloud AI: that address is not https to a known provider (more can be allowed in %s); using the local AI"
+              % os.path.join(data_dir(), "cloud_hosts.txt"))
+        return {}
+    c["key"] = cloud_key(lua or lua_dir(), c.get("key"))
+    if not p2 and not c["key"]:
+        return {}
     try:
         cap = int(c.get("max_per_hour", "150"))
     except ValueError:
         cap = 150
     return {"url": url, "key": c.get("key") or "", "model": c.get("model") or ("player2" if p2 else ""),
-            "cap": max(1, cap), "background": (c.get("background") or "off").lower(), "player2": p2}
+            "cap": cloud_cap(cap), "background": (c.get("background") or "off").lower(), "player2": p2}
 
 
 def cloud_headers(cloud):
@@ -209,17 +301,70 @@ def p2_health(url=None, timeout=2):
         return False
 
 
-def cloud_budget(lua, cap):
-    """max_per_hour, shared by every bridge through alifeai_cloud_usage.txt. Raises when the cap is reached."""
-    h = int(time.time() // 3600)
-    path = os.path.join(lua, "alifeai_cloud_usage.txt")
-    used = 0
-    kv = read_kv(path) or {}
+# ---- audit M7: the hourly cap and its counter live outside the game's Lua folder -----------------------------------
+# The game's max_per_hour is used up to a limit kept in <data dir>/cloud_cap.txt (a number; 1200 when missing, the
+# highest the AI tab offers). The counter is <data dir>/cloud_usage.txt, updated under a lock shared by every bridge.
+CAP_LIMIT = 1200
+
+
+def cloud_cap(cap):
+    limit = CAP_LIMIT
     try:
-        if int(kv.get("hour", -1)) == h:
-            used = int(kv.get("used", 0))
-    except ValueError:
+        with open(os.path.join(data_dir(), "cloud_cap.txt"), encoding="utf-8-sig") as f:
+            limit = max(1, int(f.readline().strip()))
+    except (OSError, ValueError):
+        pass
+    try:
+        cap = int(cap)
+    except (TypeError, ValueError):
+        cap = 150
+    return max(1, min(cap, limit))
+
+
+def cloud_spend(cap):
+    """Counts one cloud request this hour; returns how many were used before it, or None at the cap."""
+    d = data_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        pass
+    path, lock = os.path.join(d, "cloud_usage.txt"), os.path.join(d, "cloud_usage.lock")
+    fd, t0 = None, time.time()
+    while fd is None and time.time() - t0 < 2.0:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(lock) > 10:
+                    os.remove(lock)  # left by a bridge that stopped mid-update
+            except OSError:
+                pass
+            time.sleep(0.02)
+        except OSError:
+            break
+    try:
+        h = int(time.time() // 3600)
         used = 0
-    if used >= cap:
+        kv = read_kv(path) or {}
+        try:
+            if int(kv.get("hour", -1)) == h:
+                used = int(kv.get("used", 0))
+        except ValueError:
+            used = 0
+        if used >= cloud_cap(cap):
+            return None
+        write_atomic(path, "hour=%d\nused=%d\n" % (h, used + 1))
+        return used
+    finally:
+        if fd is not None:
+            os.close(fd)
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+
+
+def cloud_budget(lua, cap):
+    """max_per_hour, shared by every bridge (audit M7: counted outside the Lua folder). Raises at the cap."""
+    if cloud_spend(cap) is None:
         raise RuntimeError("cloud hourly cap reached")
-    write_atomic(path, "hour=%d\nused=%d" % (h, used + 1))

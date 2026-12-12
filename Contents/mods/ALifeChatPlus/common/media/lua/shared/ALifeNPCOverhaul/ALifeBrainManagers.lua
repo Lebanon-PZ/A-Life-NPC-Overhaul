@@ -275,7 +275,7 @@ manager("military", function(b, sit, h, s, bids)
     elseif (tonumber(t.k.walls) or 0) >= 1 or t.k.stage == "fortified" then goal = sit.food >= 6 and "siege" or "raid"
     elseif grudge >= 60 or (s.stance == "dominate" and (tonumber(t.k.str) or 1) < sit.str * 0.4) then goal = "assault" end
     if type(s.plan) == "table" and s.plan.goal then goal = s.plan.goal end
-    bid(bids, { job = "war", n = math.min(need, max), value = 3 + grudge / 30, tool = "warParty", target = { to = t.id, goal = goal }, key = "war" })
+    bid(bids, { job = "war", n = math.min(need, max), value = 3 + grudge / 30, tool = "warParty", target = { to = t.id, goal = goal, planId = (type(s.plan) == "table" and s.plan.wantWar) and s.plan.id or nil }, key = "war" })
 end)
 
 ----------------------------------------------------------------------------------------------------------------

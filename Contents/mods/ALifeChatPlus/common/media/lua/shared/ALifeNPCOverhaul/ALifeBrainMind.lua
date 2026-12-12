@@ -131,7 +131,12 @@ function BR.mindRefresh(b, h)
             local mine = BR.str(b)
             local strong = mine >= (tonumber(s.lastHitStr) or mine)
             kind = (proud and strong) and "vengeful" or "shaken"
-            if kind == "vengeful" and s.lastHitBy then BR.grudge(b, s.lastHitBy, (BR.grudgeV(b, s.lastHitBy) or 20), "killed their leader") end
+            if kind == "vengeful" and s.lastHitBy then
+                -- BR.grudge ADDS this amount: grudgeV is 0 (not nil) when there's no grudge yet, so start one of 20 then
+                local gv = tonumber(BR.grudgeV(b, s.lastHitBy))
+                if gv == nil or gv <= 0 then gv = 20 end
+                BR.grudge(b, s.lastHitBy, gv, "killed their leader")
+            end
         end
         s.mind.stain = { kind = kind, fromH = h, untilH = h + BR.num("stainDays") * 24, old = mind.base }
         local words = { shaken = "Losing their leader shook them. They're keeping their heads down",

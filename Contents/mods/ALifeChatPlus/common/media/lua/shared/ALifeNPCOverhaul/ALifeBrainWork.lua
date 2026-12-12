@@ -191,26 +191,57 @@ function BR.wakeHeld(S, id, hours)
     return moved
 end
 
+-- One flag per hook (loaded context, off-screen context, held-crew wake): a hook that isn't ready yet is tried again,
+-- one that is in is never touched again (K.wrap also refuses to wrap twice). A line is logged when each goes in.
+BR.workHooks = BR.workHooks or {}
+BR.workTries = BR.workTries or 0
 function BR.workInstall()
     local PA = BR.PA()
     local S, P = PA.ActivityService, PA.ActivityPlanner
-    local a = K.wrap(S, "loadedContext", "BrainWorkLoaded", function(orig) return function(id, members, ...)
+    local H = BR.workHooks
+    BR.workTries = BR.workTries + 1
+    local function done(key, label, ok)
+        if ok == true and not H[key] then H[key] = true; print(TAG .. " " .. label .. " hooked on try " .. BR.workTries) end
+        return H[key] == true
+    end
+    local a = H.loaded or done("loaded", "loaded-context work bias", K.wrap(S, "loadedContext", "BrainWorkLoaded", function(orig) return function(id, members, ...)
         return addBias(orig(id, members, ...), members)
-    end end)
-    local b = K.wrap(P, "offlineContext", "BrainWorkOffline", function(orig) return function(squad, ...)
+    end end))
+    local b = H.off or done("off", "off-screen work bias", K.wrap(P, "offlineContext", "BrainWorkOffline", function(orig) return function(squad, ...)
         return addBias(orig(squad, ...), type(squad) == "table" and squad.members or nil)
-    end end)
-    local c = K.wrap(S, "serviceGroup", "BrainWorkWake", function(orig) return function(id, now, ...)
+    end end))
+    local c = H.wake or done("wake", "held-crew wake", K.wrap(S, "serviceGroup", "BrainWorkWake", function(orig) return function(id, now, ...)
         local h = 0
         pcall(function() h = getGameTime():getWorldAgeHours() end)
         local ok, moved = pcall(BR.wakeHeld, S, id, tonumber(h) or 0)
         if ok and moved == 1 then return 1 end
         return orig(id, now, ...)
-    end end)
-    return a, b, c
+    end end))
+    return a == true, b == true, c == true
 end
+function BR.workAllHooked() local H = BR.workHooks; return H.loaded == true and H.off == true and H.wake == true end
 
 local Events = ALifeSide.hooks("world", "ALifeBrainWork")
+-- try at load, at OnGameStart (the proxy turns it into OnServerStarted on a dedicated server), then once a game minute
+-- up to 10 times, then the retry handler removes itself. At most 10 cheap checks over the first 10 game minutes.
+pcall(BR.workInstall)
+if type(Events) == "table" and Events.EveryOneMinute and not BR.workAllHooked() then
+    local retries = 0
+    local function retry()
+        retries = retries + 1
+        if not BR.workAllHooked() then pcall(BR.workInstall) end
+        if BR.workAllHooked() or retries >= 10 then
+            if not BR.workAllHooked() then
+                local H = BR.workHooks
+                local missing = {}
+                for _, k in ipairs({ "loaded", "off", "wake" }) do if not H[k] then missing[#missing + 1] = k end end
+                print(TAG .. " gave up hooking after " .. retries .. " tries: " .. table.concat(missing, ", "))
+            end
+            Events.EveryOneMinute.Remove(retry)
+        end
+    end
+    Events.EveryOneMinute.Add(retry)
+end
 if type(Events) == "table" and Events.OnGameStart then
     Events.OnGameStart.Add(function()
         local okI, a, b, c = pcall(BR.workInstall)

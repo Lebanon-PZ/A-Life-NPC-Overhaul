@@ -230,6 +230,12 @@ function V.answer(player, id, option)
     if uid == nil then return false end
     local v = V.visits()[uid]
     if v == nil then return false end
+    -- only the visit's owner (or someone who can manage its base) answers; the question stays open for them
+    local open = (v.spotAsk ~= nil and v.spotAsk.id == id) or (v.termsAsk ~= nil and v.termsAsk.id == id) or (v.q ~= nil and v.q.id == id)
+    if open and not V.canAnswer(player, v) then
+        V.tell(player, "That's for " .. tostring(v.key or "the owner") .. " to answer.")
+        return false
+    end
     if v.spotAsk ~= nil and v.spotAsk.id == id then
         if fn(V, "spotAnswer") then return V.spotAnswer(v, player, option) end
         return false
@@ -239,10 +245,8 @@ function V.answer(player, id, option)
         return false
     end
     if v.q == nil or v.q.id ~= id then return false end
-    local mine = false
-    for _, p in ipairs(V.players()) do if p == player then mine = true end end
     local base = V.base(v)
-    if not mine or base == nil then return false end
+    if base == nil then return false end
     local ok = false
     for _, o in ipairs(v.q.options) do if o.id == option then ok = true end end
     if not ok then return false end
@@ -322,7 +326,8 @@ function V.worries(v, record)
     if hp <= 1.5 then hp = hp * 100 end
     if hp < 60 then put("Safety") end
     local temper = "" -- who they are, after what they need
-    pcall(function() temper = tostring(ProjectALife.Speech.contextFor(record, V.players()[1]).temperament or "") end)
+    local who = V.ownerOnline(v)
+    if who ~= nil then pcall(function() temper = tostring(ProjectALife.Speech.contextFor(record, who).temperament or "") end) end
     if temper == "veteran" or temper == "predator" then put("Work"); put("Rules") elseif temper == "fresh" then put("Safety"); put("People") end
     for _, t in ipairs({ "Rules", "People", "Work", "Safety", "Food" }) do put(t) end
     return out

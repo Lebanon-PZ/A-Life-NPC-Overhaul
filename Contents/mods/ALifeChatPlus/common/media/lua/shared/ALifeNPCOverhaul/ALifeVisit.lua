@@ -283,6 +283,57 @@ local function onlinePlayers()
 end
 V.players = onlinePlayers
 local function playerXY(p) local x, y = nil, nil; pcall(function() x, y = p:getX(), p:getY() end); return x, y end
+-- can this player manage that base (Jeem's own check)?
+local function manages(p, base)
+    if p == nil or base == nil then return false end
+    local mine = false
+    pcall(function()
+        local B = J().BaseAreas
+        local who = B.who(p)
+        mine = type(B.canManage) == "function" and B.canManage(base, who.key, who.faction, who.admin) == true
+    end)
+    return mine
+end
+V.manages = manages
+-- the online player this visit belongs to: the one whose key is the visit's key, else one who can manage its base;
+-- single-player with no key: the one player. Nobody fits: nil (callers skip; never "the first player").
+-- Rate: once per call, loops the online players (a handful).
+function V.ownerOnline(v, base)
+    local list = onlinePlayers()
+    local key = type(v) == "table" and v.key or nil
+    if key ~= nil and ALifeBonds ~= nil then
+        for _, p in ipairs(list) do if ALifeBonds.keyOf(p) == key then return p end end
+    end
+    base = base or (type(v) == "table" and V.base(v)) or nil
+    if base ~= nil then
+        for _, p in ipairs(list) do if manages(p, base) then return p end end
+    end
+    if key == nil and ALifeSide.sp() then return list[1] end
+    return nil
+end
+-- may this player answer for the visit (its owner, or someone who can manage its base; always in single-player)?
+function V.canAnswer(player, v)
+    if player == nil then return false end
+    if ALifeSide.sp() then return true end
+    local o = V.ownerOnline(v)
+    return o == player or manages(player, V.base(v))
+end
+-- an hourly/daily job that has no visit: the next online player who owns a base, after the one it took last time
+-- (a saved index, so it rotates). Returns player, base; nil when nobody fits (the job runs again next time).
+function V.pickOwner(slot)
+    local list = onlinePlayers()
+    local n = #list
+    if n == 0 then return nil end
+    local st = V.bucket("visitRot")
+    local start = tonumber(st[slot]) or 0
+    for i = 1, n do
+        local idx = (start + i - 1) % n + 1
+        local base = nil
+        pcall(function() base = RC.baseFor(list[idx], nil, nil) end)
+        if base ~= nil then st[slot] = idx; return list[idx], base end
+    end
+    return nil
+end
 -- G4: the player hosting: the inviter if close to the base, else (MP) any player of that camp close to it
 function V.hostPlayer(v, base)
     if base == nil then return nil end
@@ -293,23 +344,12 @@ function V.hostPlayer(v, base)
         if x ~= nil and V.distToBase(base, x, y) <= far then
             local key = ALifeBonds and ALifeBonds.keyOf(p) or nil
             if v.key == nil or key == v.key then return p end
-            local mine = false
-            pcall(function()
-                local B = J().BaseAreas
-                local who = B.who(p)
-                mine = type(B.canManage) == "function" and B.canManage(base, who.key, who.faction, who.admin) == true
-            end)
-            if mine then any = any or p end
+            if manages(p, base) then any = any or p end
         end
     end
     return any
 end
-function V.owner(v)
-    for _, p in ipairs(onlinePlayers()) do
-        if v.key == nil or ALifeBonds == nil or ALifeBonds.keyOf(p) == v.key then return p end
-    end
-    return nil
-end
+function V.owner(v) return V.ownerOnline(v) end
 -- residents who live at that base and are at it
 function V.residentsAt(base)
     local out = {}

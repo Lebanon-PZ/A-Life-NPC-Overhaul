@@ -2,6 +2,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- In multiplayer, visitors now go to the owner of the base they came to, and only that owner (or someone who can manage the base) can answer them.
 - Visitors' questions now run on game time, so pausing or reloading no longer runs your answer time out.
 - A visiting scout who slips off with your supplies is now really gone from your base and your head count.
 - A scout who reports on your base now brings back the real headcount, and their group's log says who counted.

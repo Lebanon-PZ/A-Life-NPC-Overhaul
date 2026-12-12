@@ -228,7 +228,7 @@ function V.broke(uid, what)
         u.v = math.min(100, u.v + 10)
         store.unrest[tostring(uid)] = u
     end
-    V.say(uid, "We had a deal.", V.players()[1])
+    V.say(uid, "We had a deal.", V.ownerOnline(r)) -- r: the terms row (key, baseId)
 end
 
 local oldJoin = V.onJoin
@@ -249,7 +249,7 @@ V.onJoin = function(v, record, player, base)
         V.checkLies(uid, player, true)
     end
     if v.term == nil then return end
-    local row = { kind = v.term.kind, who = v.term.who, baseId = base.id }
+    local row = { kind = v.term.kind, who = v.term.who, baseId = base.id, key = v.key }
     V.termsStore()[uid] = row
     if v.term.kind == "bed" and type(ALifeBeds) == "table" then
         pcall(function()
@@ -410,8 +410,14 @@ function V.checkLies(uid, player, atJoin)
     if leave and not atJoin and fn(M, "baseLeave") and V.chance(15) then pcall(M.baseLeave, tostring(uid), player, "you lied to them") end
 end
 function V.lieDay()
-    local player = V.players()[1]
-    for uid in pairs(V.bucket("visitLies")) do pcall(V.checkLies, uid, player, false) end
+    local store = V.bucket("visitLies")
+    for uid, row in pairs(store) do
+        if type(row) ~= "table" or V.hours() > (tonumber(row.untilH) or 0) then store[uid] = nil
+        else
+            local owner = V.ownerOnline(row) -- nobody of that base online: tomorrow
+            if owner ~= nil then pcall(V.checkLies, uid, owner, false) end
+        end
+    end
 end
 if Events ~= nil and Events.EveryDays ~= nil then Events.EveryDays.Add(V.lieDay) end
 if Events ~= nil and Events.OnGameStart ~= nil then Events.OnGameStart.Add(function() pcall(V.wrapTerms); pcall(V.wrapRecruit) end) end

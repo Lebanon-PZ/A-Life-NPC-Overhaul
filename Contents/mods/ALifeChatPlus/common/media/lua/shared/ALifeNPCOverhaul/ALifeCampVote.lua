@@ -328,6 +328,39 @@ function V.keyOf(player)
     return nil
 end
 
+-- May this player manage this base? One check for the camp vote, the law votes and the lieutenants (Stage 6c).
+-- Single player: yes. Multiplayer: Jeem's own rule (BaseAreas.who + canManage), all inside pcall. When Jeem's
+-- functions are missing or error, the fallback never allows by default: an admin, or the player the base was created
+-- by / is owned by (same key source as V.keyOf: Jeem's playerKey, else Reputation.playerKey). Faction bases and
+-- anything unreadable: no. Runs once per vote / law vote / lieutenant command (player driven, rate limited by
+-- ALifePolicy) and at most 3 times per lieutenant row per in-game hour. The fallback note logs once per session.
+function V.canManage(player, base)
+    if type(base) ~= "table" or player == nil then return false end
+    if ALifeSide.sp() then return true end
+    local j = J()
+    local B = j and j.BaseAreas or nil
+    if fn(B, "who") and fn(B, "canManage") then
+        local ok, yes = pcall(function()
+            local who = B.who(player)
+            if type(who) ~= "table" then return nil end
+            return B.canManage(base, who.key, who.faction, who.admin)
+        end)
+        if ok and type(yes) == "boolean" then return yes end
+    end
+    if not V.fallbackLogged then
+        V.fallbackLogged = true
+        log("Jeem's BaseAreas.canManage can't be read; only admins and the base's own creator or owner may manage a camp")
+    end
+    local isAdmin = false
+    pcall(function() isAdmin = ALifeSide.isAdmin(player) == true end)
+    if isAdmin then return true end
+    local key = V.keyOf(player)
+    if key == nil then return false end
+    key = tostring(key)
+    if base.createdBy ~= nil and tostring(base.createdBy) == key then return true end
+    return base.ownerKind == "player" and base.owner ~= nil and tostring(base.owner) == key
+end
+
 if type(ALifeCmd) == "table" and fn(ALifeCmd, "onServer") then
     -- { uids = "a,b" or {..}, yes = bool }: you let people in (or sent them off) through our Settle talk
     ALifeCmd.onServer("campVoteDone", function(player, args)
@@ -338,6 +371,7 @@ if type(ALifeCmd) == "table" and fn(ALifeCmd, "onServer") then
         if #uids == 0 or #uids > 12 then return "uids" end
         local base = V.baseFor(player)
         if base == nil then return "nobase" end
+        if not V.canManage(player, base) then return "notyours" end -- before the tally and before camp memory
         local t = V.tally(base.id, { k = "admit", uids = uids })
         local cue = V.cue(t)
         V.onAnswered({ baseId = base.id, uids = uids, by = V.keyOf(player) }, args.yes == true)
@@ -355,8 +389,7 @@ if type(ALifeCmd) == "table" and fn(ALifeCmd, "onServer") then
         if not ok or type(visit) ~= "table" or visit.kind ~= "refugees" or visit.phase ~= "waiting" then return "notwaiting" end
         local base = V.base(visit.baseId)
         if base == nil then return "nobase" end
-        local who = fn(j.BaseAreas, "who") and j.BaseAreas.who(player) or {}
-        if not fn(j.BaseAreas, "canManage") or j.BaseAreas.canManage(base, who.key, who.faction, who.admin) ~= true then return "notyours" end
+        if not V.canManage(player, base) then return "notyours" end
         local uids = {}
         for _, m in ipairs(type(visit.members) == "table" and visit.members or {}) do
             if not m.dead and not m.gone and not m.stayed and m.uid ~= nil then uids[#uids + 1] = tostring(m.uid) end

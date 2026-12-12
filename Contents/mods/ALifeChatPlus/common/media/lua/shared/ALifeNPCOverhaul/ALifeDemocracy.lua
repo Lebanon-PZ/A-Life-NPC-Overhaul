@@ -125,6 +125,8 @@ function D.voteLaw(player, law, value)
     if L == nil or not L.values[tostring(value)] then return nil, "law" end
     local base = D.baseFor(player)
     if base == nil then return nil, "nobase" end
+    -- only someone who manages this base may put its laws to a vote (checked before anything changes)
+    if not (fn(ALifeCampVote, "canManage") and ALifeCampVote.canManage(player, base)) then return nil, "notyours" end
     local people = D.people(base)
     if #people == 0 then return nil, "nobody" end
     local ctx = D.ctx(base, people)

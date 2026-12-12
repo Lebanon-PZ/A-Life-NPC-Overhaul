@@ -177,20 +177,56 @@ function V.ask(v, record, player, base, topic)
     v.nAsked = (v.nAsked or 0) + 1
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
-    v.q = { id = id, topic = topic, good = good, mid = mid or nil, untilMs = V.ms() + V.num("visitAskSec") * 1000, exile = (topic == "Rules" and v.exile) or nil,
+    v.q = { id = id, topic = topic, good = good, mid = mid or nil, untilH = V.askUntilH(), exile = (topic == "Rules" and v.exile) or nil,
         text = text, options = options }
     V.sendQ(v, record, player)
     V.say(v.uid, text, player)
     return true
 end
-function V.sendQ(v, record, player)
+-- sec: given when a question is put back on screen after a load (the time left); nil = a fresh full window
+function V.sendQ(v, record, player, sec)
     local q = v.q
     if q == nil then return end
     local opts = {}
     for i, o in ipairs(q.options) do opts[i] = { id = o.id, label = o.label, tone = o.tone } end
-    q.untilMs = V.ms() + V.num("visitAskSec") * 1000
+    if sec == nil then q.untilH, q.untilMs = V.askUntilH(), nil end
+    V.markOpen(q.id, player)
     ALifeCmd.reply(player, "visitAskOpen", { id = q.id, uid = tostring(v.uid), name = V.name(record), topic = q.topic, kind = "callout",
-        text = q.text, options = opts, seconds = V.num("visitAskSec"), autoOpen = true })
+        text = q.text, options = opts, seconds = sec or V.num("visitAskSec"), autoOpen = true })
+end
+-- after a load (or when the owner comes online): every question still open goes back on their screen, once per session,
+-- with the time it has left (a question from an old save, which has no game-time deadline, gets a fresh full window).
+-- Runs from V.step: once a game minute per open visit; a few field checks, and one reply when something is due.
+function V.reopen(v, record, base)
+    local player = V.ownerOnline(v, base)
+    if player == nil then return end -- the owner is offline: it stays open; checked again next minute
+    local function left(ask)
+        if V.askExpired(ask) then return nil end -- timing out this minute anyway
+        return math.max(5, math.floor(V.gameHoursToSec(ask.untilH - V.hours())))
+    end
+    local q = v.q
+    if q ~= nil and not V.opened[V.openedKey(q.id, player)] then
+        local sec = left(q)
+        if sec ~= nil then V.sendQ(v, record, player, sec) end
+    end
+    local a = v.spotAsk
+    if a ~= nil and not V.opened[V.openedKey(a.id, player)] then
+        local sec = left(a)
+        if sec ~= nil then
+            V.markOpen(a.id, player)
+            ALifeCmd.reply(player, "visitAskOpen", { id = a.id, uid = tostring(v.uid), name = V.name(record), topic = "Caught", kind = "callout",
+                text = a.text or "They were caught looking around.", options = V.SPOT_OPTIONS, seconds = sec, autoOpen = true })
+        end
+    end
+    local t = v.termsAsk
+    if t ~= nil and not V.opened[V.openedKey(t.id, player)] then
+        local sec = left(t)
+        if sec ~= nil then
+            V.markOpen(t.id, player)
+            ALifeCmd.reply(player, "visitAskOpen", { id = t.id, uid = tostring(v.uid), name = V.name(record), topic = "Terms", kind = "callout",
+                text = t.text or "", options = V.TERMS_OPTIONS, seconds = sec, autoOpen = true })
+        end
+    end
 end
 
 -- how an answer lands
@@ -230,6 +266,12 @@ function V.answer(player, id, option)
     if uid == nil then return false end
     local v = V.visits()[uid]
     if v == nil then return false end
+    -- only the visit's owner (or someone who can manage its base) answers; the question stays open for them
+    local open = (v.spotAsk ~= nil and v.spotAsk.id == id) or (v.termsAsk ~= nil and v.termsAsk.id == id) or (v.q ~= nil and v.q.id == id)
+    if open and not V.canAnswer(player, v) then
+        V.tell(player, "That's for " .. tostring(v.key or "the owner") .. " to answer.")
+        return false
+    end
     if v.spotAsk ~= nil and v.spotAsk.id == id then
         if fn(V, "spotAnswer") then return V.spotAnswer(v, player, option) end
         return false
@@ -239,10 +281,8 @@ function V.answer(player, id, option)
         return false
     end
     if v.q == nil or v.q.id ~= id then return false end
-    local mine = false
-    for _, p in ipairs(V.players()) do if p == player then mine = true end end
     local base = V.base(v)
-    if not mine or base == nil then return false end
+    if base == nil then return false end
     local ok = false
     for _, o in ipairs(v.q.options) do if o.id == option then ok = true end end
     if not ok then return false end
@@ -290,7 +330,7 @@ end
 -- each game minute while visiting: a timed-out question, or a prompt
 V.tickers[#V.tickers + 1] = function(v, record, player, base, h)
     if v.q ~= nil then
-        if V.ms() > v.q.untilMs + 3000 then
+        if V.askExpired(v.q) then
             local id = v.q.id
             V.judge(v, record, player, "none")
             ALifeCmd.reply(player, "visitAskClose", { id = id })
@@ -322,7 +362,8 @@ function V.worries(v, record)
     if hp <= 1.5 then hp = hp * 100 end
     if hp < 60 then put("Safety") end
     local temper = "" -- who they are, after what they need
-    pcall(function() temper = tostring(ProjectALife.Speech.contextFor(record, V.players()[1]).temperament or "") end)
+    local who = V.ownerOnline(v)
+    if who ~= nil then pcall(function() temper = tostring(ProjectALife.Speech.contextFor(record, who).temperament or "") end) end
     if temper == "veteran" or temper == "predator" then put("Work"); put("Rules") elseif temper == "fresh" then put("Safety"); put("People") end
     for _, t in ipairs({ "Rules", "People", "Work", "Safety", "Food" }) do put(t) end
     return out

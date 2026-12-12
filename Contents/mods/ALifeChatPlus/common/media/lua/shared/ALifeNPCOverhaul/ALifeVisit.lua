@@ -97,6 +97,40 @@ V.J = J
 function V.log(msg) if fn(ALifeHealth, "note") then ALifeHealth.note(TAG, msg) end end
 function V.hours() local h = 0; pcall(function() h = getGameTime():getWorldAgeHours() end); return tonumber(h) or 0 end
 function V.ms() local n = 0; pcall(function() n = getTimestampMs() end); return n end
+-- real seconds at this world's day length -> game hours (GameTime:getMinutesPerDay, the call ALifeTalkPatch.dayFactor already
+-- uses; the sandbox default, then 90, when it can't be read). At least 1 game minute. Questions run on game time, so a
+-- pause or a reload doesn't use up the player's answer time.
+function V.dayMinutes()
+    local mpd = nil
+    pcall(function() mpd = tonumber(getGameTime():getMinutesPerDay()) end)
+    if mpd == nil or mpd <= 0 then pcall(function() mpd = tonumber(getSandboxOptions():getDayLengthMinutesDefault()) end) end
+    if mpd == nil or mpd <= 0 then mpd = 90 end
+    return mpd
+end
+function V.secToGameHours(sec)
+    local h = (tonumber(sec) or 0) * 24 / (V.dayMinutes() * 60)
+    if h < 1 / 60 then h = 1 / 60 end
+    return h
+end
+function V.gameHoursToSec(h) return (tonumber(h) or 0) * V.dayMinutes() * 60 / 24 end
+-- which question windows this session has already put on which player's screen (not saved: a reload starts empty, so every
+-- question still open after a load is shown once again). Reset past 200 so it can't grow.
+V.opened = V.opened or {}
+V.openedN = V.openedN or 0
+function V.openedKey(id, player) return tostring(id) .. "|" .. tostring(ALifeBonds ~= nil and ALifeBonds.keyOf(player) or "") end
+function V.markOpen(id, player)
+    if V.openedN > 200 then V.opened, V.openedN = {}, 0 end
+    local k = V.openedKey(id, player)
+    if not V.opened[k] then V.opened[k] = true; V.openedN = V.openedN + 1 end
+end
+function V.askUntilH() return V.hours() + V.secToGameHours(V.num("visitAskSec")) end
+-- has this open question run out (+ the 3 s grace, in game time)? An old save's question has untilMs and no untilH: it is
+-- still open, so it gets a fresh deadline instead of expiring.
+function V.askExpired(ask)
+    if type(ask) ~= "table" then return false end
+    if ask.untilH == nil then ask.untilH = V.askUntilH(); ask.untilMs = nil; return false end
+    return V.hours() > ask.untilH + V.secToGameHours(3)
+end
 function V.roll(n) if type(ZombRand) == "function" then return ZombRand(n) end return 0 end
 function V.pick(l) return l[V.roll(#l) + 1] end
 function V.chance(pct) return V.roll(100) < (tonumber(pct) or 0) end
@@ -263,6 +297,57 @@ local function onlinePlayers()
 end
 V.players = onlinePlayers
 local function playerXY(p) local x, y = nil, nil; pcall(function() x, y = p:getX(), p:getY() end); return x, y end
+-- can this player manage that base (Jeem's own check)?
+local function manages(p, base)
+    if p == nil or base == nil then return false end
+    local mine = false
+    pcall(function()
+        local B = J().BaseAreas
+        local who = B.who(p)
+        mine = type(B.canManage) == "function" and B.canManage(base, who.key, who.faction, who.admin) == true
+    end)
+    return mine
+end
+V.manages = manages
+-- the online player this visit belongs to: the one whose key is the visit's key, else one who can manage its base;
+-- single-player with no key: the one player. Nobody fits: nil (callers skip; never "the first player").
+-- Rate: once per call, loops the online players (a handful).
+function V.ownerOnline(v, base)
+    local list = onlinePlayers()
+    local key = type(v) == "table" and v.key or nil
+    if key ~= nil and ALifeBonds ~= nil then
+        for _, p in ipairs(list) do if ALifeBonds.keyOf(p) == key then return p end end
+    end
+    base = base or (type(v) == "table" and V.base(v)) or nil
+    if base ~= nil then
+        for _, p in ipairs(list) do if manages(p, base) then return p end end
+    end
+    if key == nil and ALifeSide.sp() then return list[1] end
+    return nil
+end
+-- may this player answer for the visit (its owner, or someone who can manage its base; always in single-player)?
+function V.canAnswer(player, v)
+    if player == nil then return false end
+    if ALifeSide.sp() then return true end
+    local o = V.ownerOnline(v)
+    return o == player or manages(player, V.base(v))
+end
+-- an hourly/daily job that has no visit: the next online player who owns a base, after the one it took last time
+-- (a saved index, so it rotates). Returns player, base; nil when nobody fits (the job runs again next time).
+function V.pickOwner(slot)
+    local list = onlinePlayers()
+    local n = #list
+    if n == 0 then return nil end
+    local st = V.bucket("visitRot")
+    local start = tonumber(st[slot]) or 0
+    for i = 1, n do
+        local idx = (start + i - 1) % n + 1
+        local base = nil
+        pcall(function() base = RC.baseFor(list[idx], nil, nil) end)
+        if base ~= nil then st[slot] = idx; return list[idx], base end
+    end
+    return nil
+end
 -- G4: the player hosting: the inviter if close to the base, else (MP) any player of that camp close to it
 function V.hostPlayer(v, base)
     if base == nil then return nil end
@@ -273,23 +358,12 @@ function V.hostPlayer(v, base)
         if x ~= nil and V.distToBase(base, x, y) <= far then
             local key = ALifeBonds and ALifeBonds.keyOf(p) or nil
             if v.key == nil or key == v.key then return p end
-            local mine = false
-            pcall(function()
-                local B = J().BaseAreas
-                local who = B.who(p)
-                mine = type(B.canManage) == "function" and B.canManage(base, who.key, who.faction, who.admin) == true
-            end)
-            if mine then any = any or p end
+            if manages(p, base) then any = any or p end
         end
     end
     return any
 end
-function V.owner(v)
-    for _, p in ipairs(onlinePlayers()) do
-        if v.key == nil or ALifeBonds == nil or ALifeBonds.keyOf(p) == v.key then return p end
-    end
-    return nil
-end
+function V.owner(v) return V.ownerOnline(v) end
 -- residents who live at that base and are at it
 function V.residentsAt(base)
     local out = {}
@@ -412,11 +486,27 @@ function V.popup(v, record, player)
         text = "They came to look around before they decide.", default = 1, choices = { { label = "Go and see them" } } })
 end
 
+-- the crew who came along go home on every ending but two: "joined" (V.join already let them go their own way) and
+-- "held" (a scout you hold: their people stay put for the stand-off). Not the dead, not anyone who has since become a
+-- resident. One lvSend each, the same call V.leave used to make; the main visitor's own walk home stays where it was.
+V.CREW_STAYS = { joined = true, held = true }
+function V.crewHome(v, outcome)
+    if V.CREW_STAYS[outcome] or type(v.others) ~= "table" or v.homeX == nil then return end
+    local M = ALifeLLMTalk
+    if not fn(M, "lvSend") then return end
+    for _, uid in ipairs(v.others) do
+        local r = V.rec(uid)
+        if r ~= nil and r.lifecycle ~= "dead" and not (type(r.memory) == "table" and r.memory.jimmyResident) then
+            pcall(M.lvSend, uid, { tx = v.homeX, ty = v.homeY, tag = "visitHome" })
+        end
+    end
+end
 -- the end: remove the row, tidy up. outcome = joined / left / no_room / lost / dead / gave_up / nobody
 function V.finish(v, outcome)
     V.visits()[tostring(v.uid)] = nil
     V.clearChip(v)
     if fn(V, "onEnd") then pcall(V.onEnd, v, outcome) end
+    V.crewHome(v, outcome)
     if outcome == "left" or outcome == "nobody" then
         V.bucket("visitNo")[tostring(v.uid)] = { h = V.hours(), why = v.lastWhy }
     end
@@ -487,7 +577,6 @@ function V.leave(v, record, player, base, line)
     local x, y = v.homeX, v.homeY
     if fn(M, "lvSend") and x ~= nil then
         pcall(M.lvSend, v.uid, { tx = x, ty = y, tag = "visitHome" })
-        for _, uid in ipairs(v.others or {}) do pcall(M.lvSend, uid, { tx = x, ty = y, tag = "visitHome" }) end
     end
     return V.finish(v, "left")
 end
@@ -564,6 +653,7 @@ function V.step(v, h)
     local base = V.base(v)
     if base == nil then return V.finish(v, "no_base") end
     v.phase = v.phase or "walking"
+    if (v.q ~= nil or v.spotAsk ~= nil or v.termsAsk ~= nil) and fn(V, "reopen") then pcall(V.reopen, v, record, base) end
     if v.phase == "walking" then
         V.lookForGate(v, base)
         local x, y = V.posOf(key, record)

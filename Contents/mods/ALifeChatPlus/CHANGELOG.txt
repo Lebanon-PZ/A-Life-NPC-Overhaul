@@ -2,6 +2,12 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 
 ## Unreleased
 
+- A question a visitor was waiting on when you saved comes back on screen after you load, with the time you had left.
+- The people who walk in with a visitor now head home whenever the visit ends, not only when it ends in a polite goodbye.
+- In multiplayer, visitors now go to the owner of the base they came to, and only that owner (or someone who can manage the base) can answer them.
+- Visitors' questions now run on game time, so pausing or reloading no longer runs your answer time out.
+- A visiting scout who slips off with your supplies is now really gone from your base and your head count.
+- A scout who reports on your base now brings back the real headcount, and their group's log says who counted.
 - When a group sentences someone to death who can't be reached yet, the news now says it hasn't been carried out instead of claiming it happened.
 - The settings for a group's law killings and executions now say plainly that the deaths are real.
 - A group that turns vengeful after losing its leader now really starts a grudge against whoever hit them.

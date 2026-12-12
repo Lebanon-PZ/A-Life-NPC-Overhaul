@@ -137,14 +137,16 @@ function V.spotRoll(v, record, player, base, h)
 end
 V.tickers[#V.tickers + 1] = V.spotRoll
 
+V.SPOT_OPTIONS = { { id = "go", label = "Let them go.", tone = "normal" }, { id = "hold", label = "Hold them.", tone = "important" },
+    { id = "run", label = "Run them off.", tone = "risky" } }
 function V.askSpot(v, record, player, why)
     if v.spotAsk ~= nil then return end
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
-    v.spotAsk = { id = id, untilMs = V.ms() + V.num("visitAskSec") * 1000 }
+    v.spotAsk = { id = id, untilH = V.askUntilH(), text = why }
+    V.markOpen(id, player)
     ALifeCmd.reply(player, "visitAskOpen", { id = id, uid = tostring(v.uid), name = V.name(record), topic = "Caught", kind = "callout",
-        text = why, options = { { id = "go", label = "Let them go.", tone = "normal" }, { id = "hold", label = "Hold them.", tone = "important" },
-            { id = "run", label = "Run them off.", tone = "risky" } }, seconds = V.num("visitAskSec"), autoOpen = true })
+        text = why, options = V.SPOT_OPTIONS, seconds = V.num("visitAskSec"), autoOpen = true })
 end
 -- their group learns they were caught
 function V.groupKnows(v, record, how)
@@ -257,17 +259,19 @@ function V.report(v, base)
     if B == nil or b == nil or not fn(B, "learn") then return false end
     local x, y = V.arrivalSpot(base)
     local walls = V.truth.walls(base, v) and 1 or 0
-    local _, crew = V.truth.people(base)
+    local crew = V.heads(base) -- the real headcount (V.truth.people only answers yes or no)
     local items = 0
     pcall(function() items = tonumber(V.J().Residents.stores.foodCount(base).items) or 0 end)
-    pcall(B.learn, b, "you", { walls = walls, crew = crew, food = items / math.max(1, crew or 1), x = x, y = y }, 0.9, "scout")
+    pcall(B.learn, b, "you", { walls = walls, crew = crew, food = items / math.max(1, crew), x = x, y = y }, 0.9, "scout")
+    -- the scouting group's own log names who counted (the report itself has no player-facing text)
+    if fn(B, "event") then pcall(B.event, b, tostring(v.scout and v.scout.gname or b.name or "Their") .. "'s scout counted " .. crew .. (crew == 1 and " person" or " people") .. " at your base", "brain") end
     return true
 end
 local oldIntercept = V.intercept
 V.intercept = function(v, how, record, player, base)
     if v.scout == nil then return oldIntercept and oldIntercept(v, how, record, player, base) or nil end
     if v.spotAsk ~= nil then
-        if V.ms() > v.spotAsk.untilMs + 3000 then V.spotAnswer(v, player, "go") end
+        if V.askExpired(v.spotAsk) then V.spotAnswer(v, player, "go") end
         return "spot"
     end
     local b = fn(ALifeLLMTalk, "nbOf") and ALifeLLMTalk.nbOf(v.scout.gid) or nil
@@ -345,9 +349,19 @@ function V.heist(row)
         if fn(ALifeGivenKeep, "note") then pcall(ALifeGivenKeep.note, uid, t, 1) end
     end
     V.bucket("visitHeist")[uid] = nil
-    V.bucket("visitStolen")[uid] = { uid = uid, who = V.first(record), gid = row.gid, gname = row.gname, n = #taken, h = V.hours(), baseId = row.baseId }
+    V.bucket("visitStolen")[uid] = { uid = uid, key = row.key, who = V.first(record), gid = row.gid, gname = row.gname, n = #taken, h = V.hours(), baseId = row.baseId }
     local M = ALifeLLMTalk
-    if fn(M, "baseLeave") then pcall(M.baseLeave, uid, V.players()[1], "slipping away") end
+    -- M.baseLeave only marks a settler "away" and drops their hold order and resident claim: they stay on the roster and
+    -- in Jeem's residents. So they are taken out for good: Jeem's own "one resident leaves of their own accord" (no grudge,
+    -- no letter), our roster rows, then the visit's chip and markers through V.finish.
+    local owner = V.ownerOnline(row) -- the player this scout joined (row.key)
+    if fn(M, "baseLeave") then pcall(M.baseLeave, uid, owner, "slipping away") end
+    local Rs = V.J() and V.J().Residents or nil
+    local fresh = V.rec(uid)
+    if fn(Rs, "leaveOnTheirOwn") and fresh ~= nil then pcall(Rs.leaveOnTheirOwn, fresh, "slipped away") end
+    if fn(ALifeTalkPatch, "baseDrop") then pcall(ALifeTalkPatch.baseDrop, uid, "slipped away") end
+    if fn(M, "bucket") then pcall(function() M.bucket("settlers")[uid] = nil end) end
+    V.finish({ uid = uid, key = row.key, baseId = row.baseId, scout = { gid = row.gid, gname = row.gname } }, "slipped")
     local b = fn(M, "nbOf") and M.nbOf(row.gid) or nil
     if b ~= nil and b.x ~= nil and fn(M, "lvSend") then pcall(M.lvSend, uid, { tx = b.x, ty = b.y, tag = "visitHome" }) end
     return "gone"
@@ -362,14 +376,14 @@ end
 if Events ~= nil and Events.EveryHours ~= nil then Events.EveryHours.Add(V.heistHour) end
 
 -- theft noticed: a roll per resident per day, the steward weighs most
-function V.noticeChance(base)
+function V.noticeChance(base, player)
     local people = V.residentsAt(base)
     local n = #people
     local pct = V.num("visitTheftNotice")
     if V.set("visitTheftPerHead") == false then n = math.min(1, n) end
     local none = 1
     local steward = nil
-    if type(ALifeSteward) == "table" and fn(ALifeSteward, "who") then pcall(function() steward = ALifeSteward.who(V.players()[1]) end) end
+    if type(ALifeSteward) == "table" and fn(ALifeSteward, "who") then pcall(function() steward = ALifeSteward.who(player) end) end
     for i = 1, n do
         local p = pct
         if steward ~= nil and tostring(people[i].uid) == tostring(steward) then p = pct * V.num("visitTheftStewardMult") end
@@ -395,12 +409,14 @@ function V.theftDay()
     for uid, row in pairs(store) do
         local base = nil
         pcall(function() base = V.J().BaseAreas.base(row.baseId) end)
+        local owner = base ~= nil and V.ownerOnline(row, base) or nil
         if base == nil then store[uid] = nil
-        elseif V.chance(V.noticeChance(base)) then
+        elseif owner == nil then -- nobody of that base online: the next day's roll
+        elseif V.chance(V.noticeChance(base, owner)) then
             store[uid] = nil
             V.openCase(row)
             if fn(ALifeChronicle, "add") then pcall(ALifeChronicle.add, { k = "other", who = row.who, what = "Things went missing from the stores. " .. tostring(row.who) .. " took them." }) end
-            V.tell(V.players()[1], "Things are missing from the stores. " .. tostring(row.who) .. " took them" ..
+            V.tell(owner, "Things are missing from the stores. " .. tostring(row.who) .. " took them" ..
                 (row.gname and (" and went back to " .. tostring(row.gname)) or "") .. ".", true)
         end
     end
@@ -496,11 +512,8 @@ function V.walkInHour()
     local t = 12
     pcall(function() t = getGameTime():getTimeOfDay() end)
     if t < 7 or t > 17 then return end
-    local player = V.players()[1]
-    if player == nil then return end
-    local base = nil
-    pcall(function() base = RC.baseFor(player, nil, nil) end)
-    if base == nil then return end
+    local player, base = V.pickOwner("walkIn")
+    if player == nil or base == nil then return end
     -- a hostile group that knows little about you sends someone to look
     if V.set("visitScouts") ~= false and V.roll(1000) < V.num("visitScoutChance") * 1000 / 100 / 11 then
         if V.walkIn(player, (V.candidate(player, base, true)), base) then return end
@@ -514,10 +527,9 @@ end
 -- what is heard and killed round your base (events only; the box is refreshed once an hour)
 function V.refreshBox()
     V.box = nil
-    local player = V.players()[1]
+    local player, base = V.pickOwner("box")
     if player == nil then return end
     pcall(function()
-        local base = RC.baseFor(player, nil, nil)
         local a = base and V.areas(base)[1]
         if a and a.x1 then V.box = { x1 = a.x1 - 30, y1 = a.y1 - 30, x2 = a.x2 + 30, y2 = a.y2 + 30 } end
     end)

@@ -151,16 +151,18 @@ function V.pickTerm(v, record, base)
     local k = V.pick(list)
     return { kind = k, who = (k == "comes") and tostring(kin.uid) or nil, whoName = (k == "comes") and V.first(kin) or nil }
 end
+V.TERMS_OPTIONS = { { id = "yes", label = "Alright. Deal.", tone = "important" }, { id = "no", label = "No. No conditions.", tone = "risky" } }
 function V.askTerms(v, record, player, term)
     v.qn = (v.qn or 0) + 1
     local id = "VISIT#" .. tostring(v.uid) .. "#" .. tostring(v.qn)
     local text = V.TERM_ASK[term.kind]
     if term.kind == "comes" then text = string.format(text, term.whoName) end
-    v.termsAsk = { id = id, term = term, untilMs = V.ms() + V.num("visitAskSec") * 1000 }
+    v.termsAsk = { id = id, term = term, untilH = V.askUntilH(), text = text }
+    V.markOpen(id, player)
     v.termDone = true
     V.say(v.uid, text, player)
     ALifeCmd.reply(player, "visitAskOpen", { id = id, uid = tostring(v.uid), name = V.name(record), topic = "Terms", kind = "callout", text = text,
-        options = { { id = "yes", label = "Alright. Deal.", tone = "important" }, { id = "no", label = "No. No conditions.", tone = "risky" } },
+        options = V.TERMS_OPTIONS,
         seconds = V.num("visitAskSec"), autoOpen = true })
 end
 function V.needBadly(record)
@@ -197,7 +199,7 @@ local oldIntercept = V.intercept
 V.intercept = function(v, how, record, player, base)
     if oldIntercept then local r = oldIntercept(v, how, record, player, base); if r ~= nil then return r end end
     if v.termsAsk ~= nil then
-        if V.ms() > v.termsAsk.untilMs + 3000 then V.termsAnswer(v, player, "no") end
+        if V.askExpired(v.termsAsk) then V.termsAnswer(v, player, "no") end
         return "terms"
     end
     if how == "join" then
@@ -228,7 +230,7 @@ function V.broke(uid, what)
         u.v = math.min(100, u.v + 10)
         store.unrest[tostring(uid)] = u
     end
-    V.say(uid, "We had a deal.", V.players()[1])
+    V.say(uid, "We had a deal.", V.ownerOnline(r)) -- r: the terms row (key, baseId)
 end
 
 local oldJoin = V.onJoin
@@ -249,7 +251,7 @@ V.onJoin = function(v, record, player, base)
         V.checkLies(uid, player, true)
     end
     if v.term == nil then return end
-    local row = { kind = v.term.kind, who = v.term.who, baseId = base.id }
+    local row = { kind = v.term.kind, who = v.term.who, baseId = base.id, key = v.key }
     V.termsStore()[uid] = row
     if v.term.kind == "bed" and type(ALifeBeds) == "table" then
         pcall(function()
@@ -410,8 +412,14 @@ function V.checkLies(uid, player, atJoin)
     if leave and not atJoin and fn(M, "baseLeave") and V.chance(15) then pcall(M.baseLeave, tostring(uid), player, "you lied to them") end
 end
 function V.lieDay()
-    local player = V.players()[1]
-    for uid in pairs(V.bucket("visitLies")) do pcall(V.checkLies, uid, player, false) end
+    local store = V.bucket("visitLies")
+    for uid, row in pairs(store) do
+        if type(row) ~= "table" or V.hours() > (tonumber(row.untilH) or 0) then store[uid] = nil
+        else
+            local owner = V.ownerOnline(row) -- nobody of that base online: tomorrow
+            if owner ~= nil then pcall(V.checkLies, uid, owner, false) end
+        end
+    end
 end
 if Events ~= nil and Events.EveryDays ~= nil then Events.EveryDays.Add(V.lieDay) end
 if Events ~= nil and Events.OnGameStart ~= nil then Events.OnGameStart.Add(function() pcall(V.wrapTerms); pcall(V.wrapRecruit) end) end

@@ -1290,7 +1290,10 @@ function M.nbStep(b, haven, crew, home, dt, h, far, scan)
     -- food (person-days). 0.6.0: nothing from nowhere. In: what A-Life's scavengers bring to the stash (taken from real
     -- buildings, ALifeDerelict) and a little foraging / hunting by whoever is home (renewable, by season and place).
     local season = M.nbSeason()
-    local sMul = ({ spring = 0.95, summer = 1.15, autumn = 1.05, winter = 0.45 })[season] or 1
+    -- winter W1: the season multiplier is a setting now (ALifeWinter); the old table is the fallback if it didn't load
+    local sMul = nil
+    if type(ALifeWinter) == "table" and type(ALifeWinter.baseMul) == "function" then local okW, v = pcall(ALifeWinter.baseMul, season); if okW and tonumber(v) then sMul = v end end
+    if sMul == nil then sMul = ({ spring = 0.95, summer = 1.15, autumn = 1.05, winter = 0.45 })[season] or 1 end
     local stMul = ({ squat = 0.8, camp = 1.0, fortified = 1.1 })[b.stage] or 1
     local town = b.town
     if town == nil then
@@ -1945,6 +1948,7 @@ if type(M.requestExtras) == "table" then table.insert(M.requestExtras, function(
 -- pre-1.0 MP (P5): the Places window on an MP client: the bases you know come from the server ("nbRows" view: flat
 -- rows, the dead joined into one line); "mark on map" runs there as you.
 require "ALifeNPCOverhaul/ALifeRemote"
+pcall(require, "ALifeNPCOverhaul/ALifeWinter") -- winter W1: season-aware foraging (settings, camp + Jeem hooks)
 if type(ALifeRemote) == "table" then
     local function flat(v)
         if type(v) ~= "table" then return v end

@@ -6,6 +6,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 - Fixed multiplayer servers failing to send some saved camp and world data to players.
 - Fixed an error that repeated every moment and switched off the protection that stops NPCs falling off ledges.
 - Groups look for a house farther out when none is near, try a place again after a few hours instead of waiting a day, and outposts no longer use up the base limit (new setting: most NPC bases at once).
+- Winter is harder: NPCs find much less food when foraging, and the amounts are in the Winter settings.
 - Fixed a console error flood ("getX of non-table") from sworn companions who are not loaded in right now.
 - Saves grow much more slowly: the mod stops keeping notes on strangers you never met (this release only logs what it would clear).
 - NPCs no longer walk to a car and turn back when zombies or players are close; they keep going on foot.

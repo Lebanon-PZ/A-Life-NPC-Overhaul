@@ -1050,11 +1050,20 @@ function B.qaLine()
 end
 
 -- ---------------------------------------------------------------------------------------------------- install
+-- One flag per hook (B.vetoInstalled, B.carInstalled); a hook that isn't ready yet is tried again, one that is in is
+-- never touched twice. A line is logged when each goes in, naming the try.
+B.tries = B.tries or 0
+function B.attempt()
+    B.tries = B.tries + 1
+    if not B.vetoInstalled and B.installVeto() then log("veto hooked on try " .. B.tries) end
+    if not B.carInstalled and B.installCar() then log("car flee hooked on try " .. B.tries) end
+    return B.vetoInstalled == true and B.carInstalled == true
+end
 function B.install()
-    if B.installed then return true end
-    B.installed = true
-    local v = B.installVeto()
-    local car = B.installCar()
+    B.attempt()
+    local v, car = B.vetoInstalled == true, B.carInstalled == true
+    if B.readyLogged then return v end
+    B.readyLogged = true
     local pa = PA()
     local have = pa and type(pa.SquadTactics) == "table" and type(pa.SquadTactics.contacts) == "table"
     log("ready v" .. B.VERSION .. ": " .. (B.on() and ("on, preset " .. B.preset()) or "off")
@@ -1065,6 +1074,23 @@ function B.install()
     return v
 end
 if Events ~= nil then
+    pcall(B.attempt) -- at file load
+    if Events.EveryOneMinute ~= nil and not (B.vetoInstalled and B.carInstalled) then
+        -- then once a game minute, 10 tries at most, then the handler removes itself (at most 10 cheap checks)
+        local retries = 0
+        local function retry()
+            retries = retries + 1
+            local all = B.vetoInstalled == true and B.carInstalled == true
+            if not all then pcall(B.attempt); all = B.vetoInstalled == true and B.carInstalled == true end
+            if all or retries >= 10 then
+                if not all then
+                    log("gave up hooking after " .. retries .. " tries: " .. (B.vetoInstalled and "" or "veto ") .. (B.carInstalled and "" or "car flee"))
+                end
+                Events.EveryOneMinute.Remove(retry)
+            end
+        end
+        Events.EveryOneMinute.Add(retry)
+    end
     if Events.OnGameStart ~= nil then Events.OnGameStart.Add(function() local ok, e = pcall(B.install); if not ok then log("install failed: " .. tostring(e)) end end) end
     if Events.OnServerStarted ~= nil then Events.OnServerStarted.Add(function() pcall(B.install) end) end
     if Events.OnTick ~= nil then Events.OnTick.Add(function() local ok, e = pcall(B.tick); if not ok then log("tick failed: " .. tostring(e)) end end) end

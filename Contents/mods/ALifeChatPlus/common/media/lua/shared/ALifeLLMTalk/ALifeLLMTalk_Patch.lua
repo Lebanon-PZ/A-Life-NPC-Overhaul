@@ -1,6 +1,6 @@
 -- A-Life Talk v0.3.3: optional integration with the separate mod "A-Life Talk Patch" (ALifeTalkPatch).
 -- Without the patch every feature here is a no-op and A-Life Talk behaves exactly like 0.3.2.
--- With it:  pleas -> ALifeTalkPatch.plead (real calm-down);  an NPC's own "hands up / hand it over" line ->
+-- With it:  pleas call ALifeTalkPatch.plead directly (real calm-down);  an NPC's own "hands up / hand it over" line ->
 -- ALifeTalkPatch.robPlayer (A-Life's robbery, A-Life's rules);  bitten NPCs / NPC killers -> per-pair A-Life
 -- stance;  "Follow me" -> companion mode;  calmed NPCs say a line when they stand down.
 require "ALifeNPCOverhaul/AA_Side"

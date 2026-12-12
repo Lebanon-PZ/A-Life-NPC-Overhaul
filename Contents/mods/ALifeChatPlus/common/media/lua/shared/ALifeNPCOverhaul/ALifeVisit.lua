@@ -472,11 +472,27 @@ function V.popup(v, record, player)
         text = "They came to look around before they decide.", default = 1, choices = { { label = "Go and see them" } } })
 end
 
+-- the crew who came along go home on every ending but two: "joined" (V.join already let them go their own way) and
+-- "held" (a scout you hold: their people stay put for the stand-off). Not the dead, not anyone who has since become a
+-- resident. One lvSend each, the same call V.leave used to make; the main visitor's own walk home stays where it was.
+V.CREW_STAYS = { joined = true, held = true }
+function V.crewHome(v, outcome)
+    if V.CREW_STAYS[outcome] or type(v.others) ~= "table" or v.homeX == nil then return end
+    local M = ALifeLLMTalk
+    if not fn(M, "lvSend") then return end
+    for _, uid in ipairs(v.others) do
+        local r = V.rec(uid)
+        if r ~= nil and r.lifecycle ~= "dead" and not (type(r.memory) == "table" and r.memory.jimmyResident) then
+            pcall(M.lvSend, uid, { tx = v.homeX, ty = v.homeY, tag = "visitHome" })
+        end
+    end
+end
 -- the end: remove the row, tidy up. outcome = joined / left / no_room / lost / dead / gave_up / nobody
 function V.finish(v, outcome)
     V.visits()[tostring(v.uid)] = nil
     V.clearChip(v)
     if fn(V, "onEnd") then pcall(V.onEnd, v, outcome) end
+    V.crewHome(v, outcome)
     if outcome == "left" or outcome == "nobody" then
         V.bucket("visitNo")[tostring(v.uid)] = { h = V.hours(), why = v.lastWhy }
     end
@@ -547,7 +563,6 @@ function V.leave(v, record, player, base, line)
     local x, y = v.homeX, v.homeY
     if fn(M, "lvSend") and x ~= nil then
         pcall(M.lvSend, v.uid, { tx = x, ty = y, tag = "visitHome" })
-        for _, uid in ipairs(v.others or {}) do pcall(M.lvSend, uid, { tx = x, ty = y, tag = "visitHome" }) end
     end
     return V.finish(v, "left")
 end

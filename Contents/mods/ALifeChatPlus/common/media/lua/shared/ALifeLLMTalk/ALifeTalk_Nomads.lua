@@ -15,6 +15,7 @@
 require "ALifeNPCOverhaul/AA_Side"
 local Events, ALifeHealth = ALifeSide.hooks("world", "ALifeTalk_Nomads") -- pre-1.0 MP: one side switch (docs/PLAN-MP.md)
 require "ALifeLLMTalk/ALifeLLMTalk_Main"
+require "ALifeNPCOverhaul/ALifeSettleLog" -- settlement Fix 1: [ALifeSettle] gate lines (no play change)
 if type(ALifeLLMTalk) == "table" then ALifeLLMTalk._file = "Nomads"; if ALifeLLMTalk.fileBegin then ALifeLLMTalk.fileBegin("Nomads") end end
 
 local M = ALifeLLMTalk
@@ -26,6 +27,10 @@ local function hash(s) local h = 5381; s = tostring(s); for i = 1, #s do h = (h 
 local function d2(ax, ay, bx, by) return (ax - bx) ^ 2 + (ay - by) ^ 2 end
 local function PA() return type(ProjectALife) == "table" and ProjectALife or {} end
 local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" end
+-- settlement Fix 1: [ALifeSettle] outpost lines (opDaily: once per base per game day)
+local function settleOn() local A = ALifeSettle; return type(A) == "table" and type(A.on) == "function" and A.on() end
+local function opLog(b, ok, text) if settleOn() then pcall(ALifeSettle.say, "outpost", tostring(b.name), ok, text) end end
+local function r1(x) x = tonumber(x) or 0; return tostring(math.floor(x * 10 + 0.5) / 10) end
 local function event(b, text, kind) if M.nbEvent then pcall(M.nbEvent, b, text, kind or "road") end end
 
 if M.settings.nomads == nil then M.settings.nomads = true end
@@ -366,14 +371,21 @@ function M.opFound(b, h)
     return M.opSend(b, spot, h)
 end
 -- Dec 7: may this group found an outpost now? (opDaily's own checks, without the day roll; ALifeRealOutposts asks too)
+-- settlement Fix 1: a no comes with its reason (off, not_active, special, crew n/6, morale m/50, food f/3, week, full);
+-- callers that read only the first value are unchanged (ALifeRealOutposts.founderNear, ALifeSettle.report)
 function M.opReady(b, h)
     local cfg = M.opCfg
-    if M.settings.outposts == false or type(b) ~= "table" or b.status ~= "active" then return false end
-    if b.airport or b.road or b.outpostOf or b.isCamp then return false end
-    if (tonumber(b.crewN) or 0) < cfg.minCrew or (tonumber(b.morale) or 0) < 50 then return false end
-    if (tonumber(b.food) or 0) / math.max(1, tonumber(b.crewN) or 1) < 3 then return false end
-    if h - (tonumber(b.opLastH) or -1e9) < cfg.everyH then return false end
-    return outpostsOf(b) < math.min(2, 1 + math.floor(((tonumber(b.crewN) or 0) - cfg.minCrew) / 3))
+    if M.settings.outposts == false then return false, "off" end
+    if type(b) ~= "table" or b.status ~= "active" then return false, "not_active" end
+    if b.airport or b.road or b.outpostOf or b.isCamp then return false, "special" end
+    local crewN, mor = tonumber(b.crewN) or 0, tonumber(b.morale) or 0
+    if crewN < cfg.minCrew then return false, "crew " .. crewN .. "/" .. cfg.minCrew end
+    if mor < 50 then return false, "morale " .. math.floor(mor) .. "/50" end
+    local per = (tonumber(b.food) or 0) / math.max(1, tonumber(b.crewN) or 1)
+    if per < 3 then return false, "food " .. r1(per) .. "/3" end
+    if h - (tonumber(b.opLastH) or -1e9) < cfg.everyH then return false, "week" end
+    if outpostsOf(b) < math.min(2, 1 + math.floor(((tonumber(b.crewN) or 0) - cfg.minCrew) / 3)) then return true end
+    return false, "full"
 end
 -- send 2-3 of the group's own people to hold spot ({ c = candidate, what = words }); returns the new group + who went
 function M.opSend(b, spot, h)
@@ -452,15 +464,30 @@ function M.opDaily(b, h, far)
         return
     end
     local cfg = M.opCfg
-    if b.airport or b.road or not far or (tonumber(b.crewN) or 0) < cfg.minCrew or (tonumber(b.morale) or 0) < 50 then return end
-    if (tonumber(b.food) or 0) / math.max(1, tonumber(b.crewN) or 1) < 3 then return end
-    if h - (tonumber(b.opLastH) or -1e9) < cfg.everyH then return end
-    if outpostsOf(b) >= math.min(2, 1 + math.floor(((tonumber(b.crewN) or 0) - cfg.minCrew) / 3)) then return end
-    if ALifeRoll01(b.id .. "#op#" .. day) >= cfg.perDayChance then return end
-    if (tonumber(M.nmSearchH) or -1e9) > h - M.nmCfg.searchEveryH then return end
+    if b.airport or b.road or not far or (tonumber(b.crewN) or 0) < cfg.minCrew or (tonumber(b.morale) or 0) < 50 then
+        if settleOn() then
+            local crewN = tonumber(b.crewN) or 0
+            opLog(b, false, (b.airport or b.road) and "special" or (not far) and "player_near"
+                or (crewN < cfg.minCrew and ("crew " .. crewN .. "/" .. cfg.minCrew)) or ("morale " .. math.floor(tonumber(b.morale) or 0) .. "/50"))
+        end
+        return
+    end
+    if (tonumber(b.food) or 0) / math.max(1, tonumber(b.crewN) or 1) < 3 then
+        if settleOn() then opLog(b, false, "food " .. r1((tonumber(b.food) or 0) / math.max(1, tonumber(b.crewN) or 1)) .. "/3") end
+        return
+    end
+    if h - (tonumber(b.opLastH) or -1e9) < cfg.everyH then opLog(b, false, "week"); return end
+    if outpostsOf(b) >= math.min(2, 1 + math.floor(((tonumber(b.crewN) or 0) - cfg.minCrew) / 3)) then opLog(b, false, "full"); return end
+    if ALifeRoll01(b.id .. "#op#" .. day) >= cfg.perDayChance then opLog(b, false, "roll (" .. math.floor(cfg.perDayChance * 100) .. "% a day)"); return end
+    if (tonumber(M.nmSearchH) or -1e9) > h - M.nmCfg.searchEveryH then opLog(b, false, "search_busy (another base looked in the last " .. tostring(M.nmCfg.searchEveryH) .. "h)"); return end
     M.nmSearchH = h
     b.opLastH = h -- tried: wait a week either way
-    return M.opFound(b, h)
+    local o, go = M.opFound(b, h)
+    if settleOn() then
+        if type(o) == "table" then opLog(b, true, "sends " .. #(go or {}) .. " to the " .. tostring(o.opWhat or "outpost"))
+        else opLog(b, false, "no_spot_or_crew (no place found, or too few could go)") end
+    end
+    return o, go
 end
 -- an outpost about to starve: called home (people and stash go back) instead of scattering
 function M.opRecall(o)

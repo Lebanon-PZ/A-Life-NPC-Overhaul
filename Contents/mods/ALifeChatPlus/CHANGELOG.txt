@@ -17,6 +17,7 @@ A-LIFE NPC OVERHAUL - CHANGELOG (formerly A-Life Chat Plus)
 - Dec 12 2026: Fixed the "getX of non-table" error in the log when walk-ins arrive or the hourly recruit box runs.
 - Dec 12 2026: NPC groups back off from a horde again instead of standing and dying (A-Life's own zombie pull-back was being switched off, also on fight preset 1).
 - Dec 12 2026: Right-clicking the world map as an admin (multiplayer) or in debug shows Teleport Here and the other game options again, next to our pin options.
+- Dec 12 2026: New [ALifeSettle] lines in the log say why a group did or didn't found a base, take in a loner or send an outpost (setting settleLog). No change to play.
 
 pre-1.0 (work in progress toward 1.0: multiplayer)
 

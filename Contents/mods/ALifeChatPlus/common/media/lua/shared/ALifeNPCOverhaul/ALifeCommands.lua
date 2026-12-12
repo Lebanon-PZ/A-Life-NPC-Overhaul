@@ -513,11 +513,18 @@ function L.gasTank(vehicle)
     return tank
 end
 -- what they need for it: a hose (ItemTag.SIPHON_GAS) and a can with room for petrol
+-- (the tag is read once per session; if this game version lacks it, one log line and no hose is ever found)
+local siphonTag, siphonTagDone = nil, false
 function L.siphonKit(shell)
     local hose, can = nil, nil
+    if not siphonTagDone then
+        siphonTagDone = true
+        pcall(function() siphonTag = ItemTag.SIPHON_GAS end)
+        if siphonTag == nil then log("item tag SIPHON_GAS is missing in this game version: siphoning is off") end
+    end
     pcall(function()
         local inv = shell:getInventory()
-        hose = inv:getFirstTagRecurse(ItemTag.SIPHON_GAS)
+        if siphonTag ~= nil then hose = inv:getFirstTagRecurse(siphonTag) end
         local items = inv:getItems()
         for i = 0, items:size() - 1 do
             local it = items:get(i)

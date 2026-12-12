@@ -211,8 +211,25 @@ function ST.seedMap()
     if any then seedMap = m end
     return m
 end
+-- tag names resolved once per session (first use): a name 42.21's ItemTag lacks is logged once and that check is skipped,
+-- so hasTag never gets nil (Java would log a stack trace for every item in every container)
+local tagCache = nil
+local function resolveTags()
+    local t = {}
+    local names = { "IS_FIRE_FUEL" }
+    for _, tag in pairs(ST.TOOLS) do names[#names + 1] = tag end
+    for _, tag in ipairs(names) do
+        local v = nil
+        pcall(function() v = ItemTag[tag] end)
+        if v ~= nil then t[tag] = v else log("item tag " .. tag .. " is missing in this game version: that check is skipped") end
+    end
+    return t
+end
 local function tagged(item, tag)
-    local ok, yes = pcall(function() return item:hasTag(ItemTag[tag]) end)
+    if tagCache == nil then tagCache = resolveTags() end
+    local v = tagCache[tag]
+    if v == nil then return false end
+    local ok, yes = pcall(function() return item:hasTag(v) end)
     return ok and yes == true
 end
 local function fluid(item)

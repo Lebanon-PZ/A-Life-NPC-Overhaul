@@ -23,6 +23,7 @@
 require "ALifeNPCOverhaul/AA_Side"
 local Events, ALifeHealth = ALifeSide.hooks("world", "ALifeLLMTalk_Bases") -- pre-1.0 MP: one side switch (docs/PLAN-MP.md)
 require "ALifeLLMTalk/ALifeLLMTalk_Main"
+require "ALifeNPCOverhaul/ALifeSettleLog" -- settlement Fix 1: [ALifeSettle] gate lines (no play change)
 if type(ALifeLLMTalk) == "table" then ALifeLLMTalk._file = "Bases"; if ALifeLLMTalk.fileBegin then ALifeLLMTalk.fileBegin("Bases") end end
 local M = ALifeLLMTalk
 if type(M) ~= "table" then return end
@@ -65,6 +66,9 @@ local function setting(key, default)
         if not have then M.fileKeys[#M.fileKeys + 1] = key end
     end
 end
+-- settlement Fix 1: is the [ALifeSettle] log on? (cheap; every log line below sits behind it)
+local function settleOn() local A = ALifeSettle; return type(A) == "table" and type(A.on) == "function" and A.on() end
+local function settleSay(gate, key, ok, text, sig) if settleOn() then pcall(ALifeSettle.say, gate, key, ok, text, sig) end end
 local function isEmpty(t) for _ in pairs(t) do return false end return true end
 local function inside(b, x, y, pad)
     pad = pad or 0
@@ -1002,7 +1006,11 @@ function M.nbFoundTick(h)
     local st = M.nbStore()
     local day = math.floor(h / 24)
     for _, gid in ipairs(scan.order) do if st.seen[gid] == nil then st.seen[gid] = h end end
-    if #M.nbActive() >= M.nbCap() then return 0 end
+    if settleOn() then pcall(ALifeSettle.foundPass, scan, st, h, day) end -- at most once a game hour
+    if #M.nbActive() >= M.nbCap() then
+        if settleOn() then pcall(ALifeSettle.foundCap) end -- every pass while full; prints on change / once a day
+        return 0
+    end
     if (tonumber(M.settings.npcBaseRate) or 100) <= 0 then return 0 end
     local n = #scan.order
     if n == 0 then return 0 end
@@ -1013,8 +1021,22 @@ function M.nbFoundTick(h)
         local g = scan.groups[gid]
         if g and st.tried[gid] ~= day then
             local ok = true
-            for _, r in ipairs(g.members) do if not M.nbEligible(r) then ok = false; break end end
-            if ok and h - (tonumber(st.seen[gid]) or h) >= M.nbCfg.minAgeH then
+            for _, r in ipairs(g.members) do
+                local okE, whyE = M.nbEligible(r)
+                if not okE then
+                    ok = false
+                    if settleOn() then
+                        local sig = "eligible " .. tostring(type(r) == "table" and r.uid or r) .. ":" .. tostring(whyE) -- name looked up only when it prints
+                        if ALifeSettle.would("found", gid, false, sig) then local okN, nm = pcall(firstOf, r); settleSay("found", gid, false, "eligible " .. tostring(okN and nm or "?") .. ":" .. tostring(whyE), sig) end
+                    end
+                    break
+                end
+            end
+            local age = h - (tonumber(st.seen[gid]) or h)
+            if ok and age < M.nbCfg.minAgeH and settleOn() then
+                settleSay("found", gid, false, "age " .. ALifeSettle.r1(age) .. "h/" .. tostring(M.nbCfg.minAgeH) .. "h", "age")
+            end
+            if ok and age >= M.nbCfg.minAgeH then
                 looked = looked + 1
                 st.tried[gid] = day
                 M.nbStats.considered = M.nbStats.considered + 1
@@ -1026,18 +1048,30 @@ function M.nbFoundTick(h)
                     if type(wp) == "table" then
                         local lean = nil
                         if type(ALifeBuildPrefs) == "table" and type(ALifeBuildPrefs.weightsOf) == "function" then local okW, w = pcall(ALifeBuildPrefs.weightsOf, g.members); if okW then lean = w end end
-                        local c, refused = M.nbChooseHouse({ x = wp.x, y = wp.y }, #g.members, h, lean)
+                        local c, refused, ranked = M.nbChooseHouse({ x = wp.x, y = wp.y }, #g.members, h, lean)
                         M.nbLastDecision.refused = refused
                         if c then
                             local haven, b = M.nbCreate(gid, g.members, c, h, table.concat(why, ", "))
                             M.nbLastDecision.founded = haven.id
                             log("founded " .. b.name .. " (" .. haven.id .. ") for " .. gid .. " score " .. score .. " roll " .. roll
                                 .. " house " .. tostring(c.score) .. ": " .. table.concat(c.why or {}, ", "))
+                            settleSay("found", gid, true, "founded " .. tostring(b.name) .. " (" .. tostring(haven.id) .. ") score=" .. score .. " roll=" .. roll)
                             M.nbScanCache = nil
                             return 1
                         end
                         M.nbStats.refusedSite = M.nbStats.refusedSite + 1
+                        if settleOn() then
+                            local keys, n, parts = {}, #(ranked or {}), {}
+                            for k, v in pairs(type(refused) == "table" and refused or {}) do keys[#keys + 1] = k; n = n + (tonumber(v) or 0) end
+                            table.sort(keys, function(a, b2) return tostring(a) < tostring(b2) end)
+                            for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. ":" .. tostring(refused[k]) end
+                            settleSay("found", gid, false, "site candidates=" .. n .. " usable=" .. #(ranked or {}) .. " refused=" .. (#parts > 0 and table.concat(parts, ",") or "none"))
+                        end
+                    elseif settleOn() then
+                        settleSay("found", gid, false, "site no position")
                     end
+                elseif settleOn() then
+                    settleSay("found", gid, false, "roll score=" .. tostring(score) .. " roll=" .. roll .. " (" .. table.concat(type(why) == "table" and why or {}, ", ") .. ")")
                 end
             end
         end
@@ -1271,10 +1305,19 @@ function M.nbStep(b, haven, crew, home, dt, h, far, scan)
     if b.lowH >= cfg.abandonH then M.nbAbandon(b, "morale"); return end
     -- growth: a loner nearby is taken in when things are going well (once a day)
     local day = math.floor(h / 24)
+    if b.recruitLogDay ~= day and settleOn() then -- settlement Fix 1: once per base per game day (recruitDay is set only on a pass)
+        b.recruitLogDay = day
+        pcall(ALifeSettle.recruitCheck, b, crew, per, scan, h)
+    end
     if b.morale >= cfg.recruitMorale and per >= 2 and #crew < cfg.memberCap and b.recruitDay ~= day then
         b.recruitDay = day
         local r = M.nbRecruit(b, haven, h, scan)
         if r then crew[#crew + 1] = r end
+        if settleOn() then
+            local okN, nm = pcall(firstOf, r)
+            settleSay("recruit", tostring(b.name) .. " (" .. tostring(b.id) .. ")", r ~= nil,
+                r and (tostring(okN and nm or "someone") .. " joined, crew " .. #crew .. "/" .. cfg.memberCap) or "nbRecruit: no eligible natural loner in range")
+        end
     end
 end
 function M.nbSimBase(b, h, scan, force)

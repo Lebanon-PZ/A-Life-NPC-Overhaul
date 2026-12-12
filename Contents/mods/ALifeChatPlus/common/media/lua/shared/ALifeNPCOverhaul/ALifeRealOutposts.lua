@@ -17,6 +17,7 @@
 require "ALifeNPCOverhaul/AA_Side"
 local Events = ALifeSide.hooks("world", "ALifeRealOutposts")
 require "ALifeLLMTalk/ALifeLLMTalk_Main"
+require "ALifeNPCOverhaul/ALifeSettleLog" -- settlement Fix 1: [ALifeSettle] gate lines (no play change)
 
 ALifeRealOutposts = ALifeRealOutposts or {}
 local R = ALifeRealOutposts
@@ -123,6 +124,10 @@ function R.wrapPropose(D)
         local b = R.founderNear(x, y, tonumber(h) or hours())
         if b == nil then
             R.metrics.noGroup = R.metrics.noGroup + 1
+            -- settlement Fix 1: say why (counting runs at most once a game hour, inside ALifeSettle.noRealGroup)
+            if type(ALifeSettle) == "table" and fn(ALifeSettle, "noRealGroup") and ALifeSettle.on() then
+                pcall(ALifeSettle.noRealGroup, x, y, tonumber(h) or hours(), tonumber(R.get("realOutpostReach")) or 400)
+            end
             return nil, "no_real_group"
         end
         job.forceFaction, job.alnoFounder = b.faction, b.id

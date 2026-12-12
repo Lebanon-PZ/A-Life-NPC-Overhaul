@@ -630,6 +630,14 @@ option ALifeChatPlus.NpcBaseRate
 	translation = ALifeChatPlus_NpcBaseRate,
 }
 
+option ALifeChatPlus.SettleLog
+{
+	type = boolean,
+	default = true,
+	page = ALifeChatPlus_Factions,
+	translation = ALifeChatPlus_SettleLog,
+}
+
 option ALifeChatPlus.NpcBuild
 {
 	type = boolean,

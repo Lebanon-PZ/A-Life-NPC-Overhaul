@@ -349,7 +349,17 @@ function V.heist(row)
     V.bucket("visitHeist")[uid] = nil
     V.bucket("visitStolen")[uid] = { uid = uid, who = V.first(record), gid = row.gid, gname = row.gname, n = #taken, h = V.hours(), baseId = row.baseId }
     local M = ALifeLLMTalk
-    if fn(M, "baseLeave") then pcall(M.baseLeave, uid, V.players()[1], "slipping away") end
+    -- M.baseLeave only marks a settler "away" and drops their hold order and resident claim: they stay on the roster and
+    -- in Jeem's residents. So they are taken out for good: Jeem's own "one resident leaves of their own accord" (no grudge,
+    -- no letter), our roster rows, then the visit's chip and markers through V.finish.
+    local owner = V.owner(row) -- the player this scout joined (row.key); V.players()[1] was the wrong person in MP
+    if fn(M, "baseLeave") then pcall(M.baseLeave, uid, owner, "slipping away") end
+    local Rs = V.J() and V.J().Residents or nil
+    local fresh = V.rec(uid)
+    if fn(Rs, "leaveOnTheirOwn") and fresh ~= nil then pcall(Rs.leaveOnTheirOwn, fresh, "slipped away") end
+    if fn(ALifeTalkPatch, "baseDrop") then pcall(ALifeTalkPatch.baseDrop, uid, "slipped away") end
+    if fn(M, "bucket") then pcall(function() M.bucket("settlers")[uid] = nil end) end
+    V.finish({ uid = uid, key = row.key, baseId = row.baseId, scout = { gid = row.gid, gname = row.gname } }, "slipped")
     local b = fn(M, "nbOf") and M.nbOf(row.gid) or nil
     if b ~= nil and b.x ~= nil and fn(M, "lvSend") then pcall(M.lvSend, uid, { tx = b.x, ty = b.y, tag = "visitHome" }) end
     return "gone"

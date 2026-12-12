@@ -27,8 +27,8 @@ BR.defaults({
     brainLaw = true,        -- groups have laws: crimes, trials, exiles
     lawCrimeChance = 8,     -- percent a day per group under pressure
     lawFalseAccuse = 15,    -- percent of accusations that blame the wrong person (more under paranoid or mean accusers)
-    lawKillings = true,     -- a quarrel inside a group can end in a killing (off screen, words only)
-    lawDeath = true,        -- groups can put someone to death (off screen, words only)
+    lawKillings = true,     -- a quarrel inside a group can end in a real death (off screen; the key and default stay as saved)
+    lawDeath = true,        -- groups can put someone to death (off screen, a real death; the key and default stay as saved)
     lawPayDays = 3,         -- days someone works off what they took
     lawGapDays = 3,         -- calm days after a verdict before the next crime
     lawExileIntel = true,   -- exiles tell whoever takes them in about their old group
@@ -39,8 +39,8 @@ BR.addRows({
     { "brainLaw", "Law: NPC groups have crimes, trials and exiles (off = no law)" },
     { "lawCrimeChance", "Law: chance a day of a crime in a group under pressure (percent)", { 4, 8, 15 } },
     { "lawFalseAccuse", "Law: share of accusations that blame the wrong person (percent)", { 0, 15, 30 } },
-    { "lawKillings", "Law: quarrels inside a group can end in a killing (off screen, words only)" },
-    { "lawDeath", "Law: groups can put someone to death (off screen, words only)" },
+    { "lawKillings", "Law: quarrels inside a group can end in a real death (off screen)" },
+    { "lawDeath", "Law: groups can put someone to death (off screen, a real death)" },
     { "lawPayDays", "Law: days someone works off what they took", { 1, 3, 7 } },
     { "lawGapDays", "Law: calm days after a verdict before the next crime", { 1, 3, 7 } },
     { "lawExileIntel", "Law: exiles tell whoever takes them in about their old group" },
@@ -261,6 +261,7 @@ function BR.lawCrime(b, h)
         c.who, c.victim, c.victimN = killer.uid, victim.uid, first(victim.uid)
         c.found = true -- a body is found
         LS.killings = LS.killings + 1
+        print("[ALifeBrainLaw] " .. tostring(c.victimN) .. " killed by " .. tostring(first(killer.uid)) .. " at " .. tostring(b.name)) -- a real death: rare, one line each
         M.nbScanCache = nil
         BR.event(b, c.victimN .. " was found dead at " .. tostring(b.name), "law")
     end
@@ -413,7 +414,9 @@ function BR.lawApply(b, c, h)
         local r = K.rec(acc)
         local okK, dead = false, false
         if r and fn(M, "nbKill") then okK, dead = pcall(M.nbKill, r, "put to death by " .. tostring(b.name) .. " for " .. BR.crimeWords(c)) end
-        if okK and dead then LS.deaths = LS.deaths + 1; M.nbScanCache = nil
+        if okK and dead then
+            LS.deaths = LS.deaths + 1; M.nbScanCache = nil
+            print("[ALifeBrainLaw] " .. tostring(first(acc)) .. " put to death by " .. tostring(b.name) .. " for " .. tostring(BR.crimeWords(c))) -- a real death: rare, one line each
         else v = "exile"; c.v = "exile" end
     end
     if v == "exile" and not BR.lawExile(b, acc, c, h) then v = "shun"; c.v = "shun" end

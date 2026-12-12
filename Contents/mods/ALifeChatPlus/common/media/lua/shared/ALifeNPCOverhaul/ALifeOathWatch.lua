@@ -31,7 +31,26 @@ local function hash(s) local h = 5381; s = tostring(s); for i = 1, #s do h = (h 
 local function d2(ax, ay, bx, by) return (ax - bx) ^ 2 + (ay - by) ^ 2 end
 local function M() return ALifeLLMTalk end
 local function playerOf() local p = nil; p = ALifeSide.campPlayer(); return p end
-local function xyOf(o) local x, y = nil, nil; pcall(function() x, y = o:getX(), o:getY() end); return x, y end
+-- Only a real object (has getX) or a plain {x, y} table gives a position; nil, a uid string, a bare table etc. give nil, nil.
+-- (An unloaded sworn NPC has no body, so shellOf() is nil: calling o:getX() on it made the engine log "getX of non-table"
+-- even inside a pcall.) A value that is neither nil nor usable is logged at most once per game hour.
+local badAt = -1e9
+local function xyOf(o)
+    if o == nil then return nil, nil end
+    local t, x, y = type(o), nil, nil
+    if t == "table" then
+        if type(o.x) == "number" and type(o.y) == "number" then return o.x, o.y end
+        if type(o.getX) ~= "function" then t = "bad" end
+    elseif t ~= "userdata" then t = "bad" end
+    if t == "bad" then
+        local h = hours()
+        if h - badAt >= 1 or h < badAt then badAt = h; log("xyOf: skipped a " .. type(o) .. " that is not a live object") end
+        return nil, nil
+    end
+    pcall(function() x, y = o:getX(), o:getY() end)
+    if type(x) ~= "number" or type(y) ~= "number" then return nil, nil end
+    return x, y
+end
 local function record(uid)
     local pa = PA()
     if pa == nil or not fn(pa.ActorRegistry, "read") then return nil end

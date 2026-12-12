@@ -257,10 +257,12 @@ function V.report(v, base)
     if B == nil or b == nil or not fn(B, "learn") then return false end
     local x, y = V.arrivalSpot(base)
     local walls = V.truth.walls(base, v) and 1 or 0
-    local _, crew = V.truth.people(base)
+    local crew = V.heads(base) -- the real headcount (V.truth.people only answers yes or no)
     local items = 0
     pcall(function() items = tonumber(V.J().Residents.stores.foodCount(base).items) or 0 end)
-    pcall(B.learn, b, "you", { walls = walls, crew = crew, food = items / math.max(1, crew or 1), x = x, y = y }, 0.9, "scout")
+    pcall(B.learn, b, "you", { walls = walls, crew = crew, food = items / math.max(1, crew), x = x, y = y }, 0.9, "scout")
+    -- the scouting group's own log names who counted (the report itself has no player-facing text)
+    if fn(B, "event") then pcall(B.event, b, tostring(v.scout and v.scout.gname or b.name or "Their") .. "'s scout counted " .. crew .. (crew == 1 and " person" or " people") .. " at your base", "brain") end
     return true
 end
 local oldIntercept = V.intercept

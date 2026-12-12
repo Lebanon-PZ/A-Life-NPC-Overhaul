@@ -66,13 +66,22 @@ function BR.youData()
     local d = K.bucket("brainYou")
     for _, k in ipairs({ "rec", "asks", "cool", "said" }) do if type(d[k]) ~= "table" then d[k] = {} end end
     if d.dial == nil then d.dial = 1 end -- Advisor (Joe's pick)
+    -- one-time migration (once per save, ever): a dial of Run it that the player never set themselves was an old default,
+    -- so it goes to Advisor. World side only: a client's copy is read-only and the server stamps the save.
+    if d.dialMig == nil and not ALifeSide.mpClient() then
+        d.dialMig = 1
+        if d.dialSetBy == nil and tonumber(d.dial) == 2 then d.dial = 1; d.dialMoved = true end
+    end
     return d
 end
 function BR.youDial() return math.floor(tonumber(BR.youData().dial) or 1) end
 function BR.youSetDial(level)
     level = math.floor(tonumber(level) or 1)
     if level < 0 then level = 0 elseif level > 2 then level = 2 end
-    BR.youData().dial = level
+    local d = BR.youData()
+    d.dial = level
+    d.dialSetBy = "player"
+    d.dialMoved = nil
     return level
 end
 BR.DIAL_WORDS = { [0] = "Off", [1] = "Advisor", [2] = "Run it" }
@@ -814,6 +823,15 @@ function BR.youMutterDay(player, h)
 end
 function BR.youTick(player, h)
     if not BR.on() then return end
+    -- the one-time dial move (see youData): said once in the log and once in the next daily letter
+    local dd = BR.youData()
+    if dd.dialMoved == true then
+        dd.dialMoved = nil
+        log("dial: Run it was never chosen on this save, moved to Advisor once (the camp asks before sending anyone out)")
+        local line = "The camp now asks before sending anyone out. You can change it in Settings."
+        local S = ALifeSteward
+        if type(S) == "table" and fn(S, "who") and fn(S, "report") and S.who(player) ~= nil then pcall(S.report, line) else pcall(K.letter, line, 200, 200, 150) end
+    end
     ST.ticks = ST.ticks + 1
     local cb = BR.youRefresh(player)
     if cb.x == nil or (tonumber(cb.crewN) or 0) <= 0 then return end

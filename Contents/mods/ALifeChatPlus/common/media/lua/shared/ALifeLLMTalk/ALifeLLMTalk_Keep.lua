@@ -59,6 +59,29 @@ function M.isKnownPerson(uid, record)
     return false
 end
 
+-- Stage 9.5: STRICT "known": someone a player actually dealt with. Unlike isKnownPerson, a bare book row is not enough
+-- (the removing hook used to write one for every NPC A-Life let go). Runs once per NPC removal and once per book row
+-- in the daily tidy; pure table reads, no engine calls.
+function M.isKnownStrict(uid)
+    uid = tostring(uid)
+    local km = bucket("keymem")[uid]
+    if type(km) == "table" and #km > 0 then return true end
+    for _, name in ipairs({ "nemesis", "playerNemesis", "romance", "fakeNames", "favorites", "party", "settlers", "keepMarks", "promises", "betrayal", "gifts" }) do
+        if bucket(name)[uid] ~= nil and bucket(name)[uid] ~= false then return true end
+    end
+    if M.interactionsOf and #M.interactionsOf(uid) > 0 then return true end
+    -- a book row only counts when a PLAYER (a key that is not an NPC uid) is in its intro / opinion tables
+    local be = bucket("book")[uid]
+    if type(be) == "table" then
+        for _, t in ipairs({ be.intro, be.op }) do
+            if type(t) == "table" then
+                for k in pairs(t) do if type(k) == "string" and string.find(k, ":", 1, true) == nil then return true end end
+            end
+        end
+    end
+    return false
+end
+
 -- last seen (by you)
 function M.noteSeen(now)
     local player = ALifeSide.you()
@@ -264,7 +287,9 @@ function M.keepHooksInstall()
     M.keepBookHooked = true
     table.insert(P.hooks.removing, function(uid, reason, record)
         local had = record and type(bucket("book")[tostring(record.uid)]) == "table"
-        local e = M.bookSnap(record)
+        -- Stage 9.5: a row only for someone who already has one or is strictly known (strangers made ~1.5 KB each, for ever)
+        local e = nil
+        if record and record.uid ~= nil and (had or M.isKnownStrict(record.uid)) then e = M.bookSnap(record) end
         -- 0.5.1.5: last chance to save their page from the live record (only people you know)
         if e and had and M.profileWant then pcall(M.profileWant, record.uid, record, true) end
         if e and had and M.lookSave then pcall(M.lookSave, record.uid, nil, true) end

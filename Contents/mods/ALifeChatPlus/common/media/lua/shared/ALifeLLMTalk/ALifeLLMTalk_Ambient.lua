@@ -63,7 +63,8 @@ function M.loadSettingsFile()
             if v == "true" then M.settings[k] = true
             elseif v == "false" then M.settings[k] = false
             elseif tonumber(v) ~= nil then M.settings[k] = tonumber(v)
-            elseif string.match(v, "^KEY_[%w_]+$") then M.settings[k] = v end -- 0.5.0: key names (pttKey = KEY_GRAVE)
+            elseif string.match(v, "^KEY_[%w_]+$") then M.settings[k] = v -- 0.5.0: key names (pttKey = KEY_GRAVE)
+            elseif k == "tidyPruneMode" and (v == "off" or v == "dry" or v == "on") then M.settings[k] = v end -- Stage 9.5: save pruning mode
         end
     end
     -- sandbox option override if a server/sandbox preset defines it (optional; absent = file wins)

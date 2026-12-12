@@ -111,8 +111,9 @@ B.VETO = {
     fakerun = { squadPush = false, flanking = false, supportFire = false, withdraw = true, flee = true, panic = false, cover = false },
     -- 0.8.11 ambush (ALifeAmbush): A-Life's own "ambusher" conduct (cover, hold fire, spring at 7 tiles), quiet otherwise
     ambush = { ambusher = true, squadPush = false, flanking = false, supportFire = false, suppression = false, withdraw = false, radioman = false },
-    -- preset 1 "dumb": A-Life's group tactics off for everyone (no push plans, flanks, cover fire, fall backs, radio)
-    dumb = { squadPush = false, flanking = false, supportFire = false, withdraw = false, radioman = false, careful = false },
+    -- preset 1 "dumb": A-Life's group tactics off for everyone (no push plans, flanks, cover fire, radio)
+    -- withdraw stays A-Life's: it is also A-Life 1.5.5's zombie pull-back (ModuleWithdraw), plain A-Life keeps it
+    dumb = { squadPush = false, flanking = false, supportFire = false, radioman = false, careful = false },
 }
 -- (healing on in careful / fall back = A-Life's InjuryRescue drags the wounded to cover; off when they run = left behind)
 
@@ -611,6 +612,16 @@ function B.facts(groupId, contact, state, now)
 end
 
 -- ---------------------------------------------------------------------------------------------------- the veto
+-- the group's newest contact (A-Life SquadTactics.contacts) is a zombie
+function B.zombieContact(actor)
+    local gid = B.groupIdOf(actor)
+    if gid == nil then return false end
+    local pa = PA()
+    local T = pa and pa.SquadTactics or nil
+    local contacts = type(T) == "table" and T.contacts or nil
+    local c = type(contacts) == "table" and contacts[gid] or nil
+    return type(c) == "table" and c.kind == "zombie"
+end
 function B.veto(actor, id)
     -- your own order first (suppress): only supportFire, only while it runs; works with the brain off too
     local uid = type(actor) == "table" and actor.uid ~= nil and tostring(actor.uid) or nil
@@ -639,6 +650,9 @@ function B.veto(actor, id)
     local row = B.VETO[key]
     if type(row) ~= "table" then return nil end
     local v = row[id] -- explicit: `row and row[id] or nil` would turn a false verdict into nil
+    -- never hold back A-Life's zombie pull-back (ModuleWithdraw) while the group's newest contact is a zombie
+    -- (the dumb row above has no withdraw entry, so this is the only place a withdraw = false comes from)
+    if v == false and id == "withdraw" and B.zombieContact(actor) then return nil end
     if v ~= nil then B.metrics.vetoes = B.metrics.vetoes + 1 end
     return v
 end
@@ -921,7 +935,6 @@ end
 function B.thinkGroup(groupId, contact, now)
     local st = B.groups[groupId]
     if st == nil then st = { firstMs = now }; B.groups[groupId] = st end
-    st.atMs = num(contact.atMs, now)
     if type(contact.position) == "table" then st.lastSeen = { x = num(contact.position.x, 0), y = num(contact.position.y, 0), z = num(contact.position.z, 0) } end
     st.reporter = contact.reportedBy
     st.target = contact.target
@@ -931,6 +944,9 @@ function B.thinkGroup(groupId, contact, now)
         if st.mood == nil then B.groups[groupId] = nil end
         return nil
     end
+    -- refreshed only for a fight we score: a zombie contact must not keep an old push / ambush mood (and its
+    -- withdraw = false) alive past brainFightMs
+    st.atMs = num(contact.atMs, now)
     st.advisory = f.advisory == true
     st.vsPlayer = f.vsPlayer == true
     st.class = f.class

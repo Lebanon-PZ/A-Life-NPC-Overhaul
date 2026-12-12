@@ -1138,23 +1138,45 @@ function P.weatherNow()
     pcall(function() local c = getClimateManager(); if c and c.getDayLightStrength then w.dark = (tonumber((c:getDayLightStrength())) or 1) < 0.25 end end)
     return w
 end
-function P.zombiesNear(x, y, tiles)
+-- Zombies within `tiles` of (x, y): count, centre x, centre y (0, nil, nil when none). Same box as always
+-- (|dx| and |dy| <= tiles). A-Life 1.5.5 review: it reads the squares around the spot (cell:getGridSquare, each
+-- square's moving objects) instead of the first 600 entries of the cell's zombie list, which in a big loaded cell could
+-- miss a horde right next to an NPC. One floor: z (default 0; the old list scan didn't look at floors at all).
+-- Cost: (2 * tiles + 1)^2 getGridSquare calls (6 tiles = 169, 12 = 625, 18 = 1369, 22 = 2025, 30 = 3721), plus one
+-- getMovingObjects per loaded square and a few calls per moving object found; squares that aren't loaded cost one call.
+function P.zombiesNear(x, y, tiles, z)
+    x, y, tiles = tonumber(x), tonumber(y), tonumber(tiles)
+    if x == nil or y == nil or tiles == nil or tiles < 0 then return 0, nil, nil end
+    if type(getCell) ~= "function" or type(instanceof) ~= "function" then return 0, nil, nil end
     local n, cx, cy = 0, 0, 0
     pcall(function()
-        local zs = getCell():getZombieList()
-        for i = 0, math.min(zs:size(), 600) - 1 do
-            local zb = zs:get(i)
-            if zb ~= nil and not zb:isDead() then
-                local zx, zy = zb:getX(), zb:getY()
-                if math.abs(zx - x) <= tiles and math.abs(zy - y) <= tiles then
-                    -- v1.3: A-Life's NPCs are IsoZombies too - don't count living people as the dead
-                    local person = false
-                    local pa = PA()
-                    if pa and fn(pa.Speech, "variable") then
-                        local v = pa.Speech.variable(zb, "ALifeUID")
-                        person = v ~= nil and tostring(v) ~= ""
+        local cell = getCell()
+        if cell == nil then return end
+        local pa = PA()
+        local variable = (pa and fn(pa.Speech, "variable")) and pa.Speech.variable or nil
+        local fz = math.floor(tonumber(z) or 0)
+        local x0, x1 = math.floor(x - tiles), math.floor(x + tiles)
+        local y0, y1 = math.floor(y - tiles), math.floor(y + tiles)
+        for sx = x0, x1 do
+            for sy = y0, y1 do
+                local sq = cell:getGridSquare(sx, sy, fz)
+                local objs = sq ~= nil and sq:getMovingObjects() or nil
+                if objs ~= nil then
+                    for i = 0, objs:size() - 1 do
+                        local zb = objs:get(i)
+                        if zb ~= nil and instanceof(zb, "IsoZombie") and not zb:isDead() then
+                            local zx, zy = zb:getX(), zb:getY()
+                            if math.abs(zx - x) <= tiles and math.abs(zy - y) <= tiles then
+                                -- v1.3: A-Life's NPCs are IsoZombies too - don't count living people as the dead
+                                local person = false
+                                if variable ~= nil then
+                                    local v = variable(zb, "ALifeUID")
+                                    person = v ~= nil and tostring(v) ~= ""
+                                end
+                                if not person then n, cx, cy = n + 1, cx + zx, cy + zy end
+                            end
+                        end
                     end
-                    if not person then n, cx, cy = n + 1, cx + zx, cy + zy end
                 end
             end
         end
@@ -1166,9 +1188,9 @@ end
 -- why this actor should get inside now (nil = no reason)
 function P.shelterReason(record, shell, w, hod)
     local s = P.settings.shelter
-    local x, y = pos(shell)
+    local x, y, z = pos(shell)
     if s.horde then
-        local n = P.zombiesNear(x, y, s.hordeTiles)
+        local n = P.zombiesNear(x, y, s.hordeTiles, z)
         if n >= s.hordeN then return "horde" end
     end
     if s.storm and (w.storm or (tonumber(w.rain) or 0) > 0.75) then return "storm" end
@@ -1304,9 +1326,9 @@ function P.groupTick(player)
             seen[gid] = true
             local leader, members = P.leaderOf(uid)
             local lsh = leader and shellOf(leader)
-            local lx, ly = pos(lsh)
+            local lx, ly, lz = pos(lsh)
             if lx and #members >= 2 and (lx - px) ^ 2 + (ly - py) ^ 2 <= 60 ^ 2 and now >= (P.commandAt[gid] or 0) then
-                local n, zx, zy = P.zombiesNear(lx, ly, P.settings.orders.dangerTiles)
+                local n, zx, zy = P.zombiesNear(lx, ly, P.settings.orders.dangerTiles, lz)
                 local kind = nil
                 if n >= P.settings.shelter.hordeN then kind = "fall_back"
                 elseif n >= 4 and engaged(leader) then kind = "cover_me"
@@ -1793,8 +1815,8 @@ function P.activityYield(uid, a, player)
     if a.owned then
         if P.owner(uid) ~= "activity" then return "taken over" end
     elseif P.orderedBy(uid) ~= "activity" then return "order" end
-    local x, y = pos(sh)
-    if P.zombiesNear and P.zombiesNear(x, y, P.settings.activity.zombieTiles) > 0 then return "zombies" end
+    local x, y, z = pos(sh)
+    if P.zombiesNear and P.zombiesNear(x, y, P.settings.activity.zombieTiles, z) > 0 then return "zombies" end
     if player ~= nil and fn(pa.Relations, "playerStance") then
         local ok, st = pcall(pa.Relations.playerStance, r, player)
         if ok and st == "hostile" then return "hostile" end
@@ -2493,12 +2515,12 @@ function P.ownDanger(uid, actor, shell, c, now, kind)
         local ok, busy = pcall(pa.Talk.busy, actor, now)
         if ok and busy then return "fighting / fleeing" end
     end
-    local x, y = pos(shell)
+    local x, y, z = pos(shell)
     -- only an idle activity looks this far (the person is sitting about); a companion on the move, a listener, a resident
     -- keep the close rule
     local tiles = ((c and c.kind) or kind) == "activity" and P.ownDangerTiles() or P.settings.own.dangerTiles
     if tiles < P.settings.own.dangerTiles then tiles = P.settings.own.dangerTiles end
-    if x and P.zombiesNear and P.zombiesNear(x, y, tiles) > 0 then return "zombies within " .. tiles .. " tiles" end
+    if x and P.zombiesNear and P.zombiesNear(x, y, tiles, z) > 0 then return "zombies within " .. tiles .. " tiles" end
     local h = healthOf(shell)
     if h and c and c.hp then
         if h < c.hp - P.settings.own.hurtDrop then return "got hurt" end

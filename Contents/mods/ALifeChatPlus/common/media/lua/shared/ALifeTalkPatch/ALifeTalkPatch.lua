@@ -455,6 +455,10 @@ function P.findSpot(player, rmin, rmax)
             local ok, sq = pcall(function() return cell:getGridSquare(x, y, math.floor(pz or 0)) end)
             local free = false
             if ok and sq ~= nil then pcall(function() free = sq:isFree(false) == true end) end
+            -- Dec 12: above ground a free square can be open air (next to a wall, off a roof): warps fell from there
+            if free and ALifeLedgeGuard and ALifeLedgeGuard.standable and math.floor(pz or 0) >= 1 then
+                free = ALifeLedgeGuard.standable(sq)
+            end
             if free then
                 local behind = dx * fx + dy * fy < 0
                 if behind then return { x = x + 0.5, y = y + 0.5, z = math.floor(pz or 0) } end
@@ -2675,6 +2679,22 @@ function P.releaseAll(why) for uid in pairs(P.own.claims) do P.release(uid, why 
 local function moveTo(uid, c, actor, shell, tx, ty, tz, pace, tol, now)
     local x, y = pos(shell)
     if x == nil then return "stuck" end
+    -- Dec 12 ledge fix: above ground, never send anyone to a square with no floor (follow / approach targets are
+    -- 1.5 tiles off the player, and near a roof edge that was open air: A-Life steered straight at it and they fell).
+    -- After the ledge guard stopped them, wait out its hold instead of re-sending the same move at once.
+    local LG = ALifeLedgeGuard
+    if LG and LG.safeSpot then
+        if LG.holding and LG.holding(uid) then return "moving" end
+        if math.floor((tonumber(tz) or 0) + 0.05) >= 1 then
+            local sx, sy, sz = LG.safeSpot(tx, ty, tz, 3)
+            if sx == nil then
+                c.fails = (c.fails or 0) + 1
+                if c.fails >= P.settings.own.pathFails then return "stuck" end
+                return "moving"
+            end
+            tx, ty, tz = sx, sy, sz
+        end
+    end
     local dx, dy = (tx + 0.5) - x, (ty + 0.5) - y
     if dx * dx + dy * dy <= (tol or 1.5) ^ 2 then cancelMove(uid, c, actor); return "here" end
     local same = c.goal and math.abs(c.goal.x - tx) <= 1 and math.abs(c.goal.y - ty) <= 1 and c.goal.pace == pace

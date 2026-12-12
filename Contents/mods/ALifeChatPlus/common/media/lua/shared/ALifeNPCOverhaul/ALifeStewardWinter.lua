@@ -116,6 +116,7 @@ function SWN.wood(ctx)
             local ok, done = pcall(W.give, c.uid, job, ctx.player)
             if ok and done == true then
                 SWN.stats.woodGiven = SWN.stats.woodGiven + 1
+                pcall(ST.gave, c.uid, job)
                 return K.first(c.uid) .. (job == "j_woodcutter" and " is cutting firewood now." or " is gathering branches for the fire now.") .. (ctx.L.cold and " Winter's no time to run out." or "")
             end
         end

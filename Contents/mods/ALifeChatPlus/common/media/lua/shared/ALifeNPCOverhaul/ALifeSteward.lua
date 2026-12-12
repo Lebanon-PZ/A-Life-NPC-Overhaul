@@ -63,7 +63,7 @@ ST.set, ST.num = set, num
 ----------------------------------------------------------------------------------------------------------------
 function ST.data()
     local d = K.bucket("steward")
-    for _, k in ipairs({ "tiles", "ledger", "said", "missed", "report", "marks", "dont", "private", "plans", "asked", "cool" }) do
+    for _, k in ipairs({ "tiles", "ledger", "said", "missed", "report", "marks", "dont", "private", "plans", "asked", "cool", "given" }) do
         if type(d[k]) ~= "table" then d[k] = {} end
     end
     return d
@@ -97,6 +97,19 @@ function ST.addRole()
     return true
 end
 pcall(ST.addRole)
+
+-- jobs the Steward handed out (uid -> { job, day }): the camp brain leaves these people on them for GIVEN_DAYS days.
+-- Writes happen world side (the Steward's hand-outs run there). Pruned in the daily pass.
+ST.GIVEN_DAYS = 2
+function ST.gave(uid, job)
+    if uid == nil or type(job) ~= "string" then return end
+    ST.data().given[tostring(uid)] = { job = job, day = K.day() }
+end
+-- true while uid still does the job the Steward gave them, within GIVEN_DAYS (a table read per call)
+function ST.keepsGiven(uid, cur)
+    local row = ST.data().given[tostring(uid)]
+    return type(row) == "table" and row.job == cur and (K.day() - (tonumber(row.day) or -99)) <= ST.GIVEN_DAYS
+end
 
 -- the Steward now (uid) or nil: whoever at camp holds the role
 function ST.people(player)
@@ -198,8 +211,25 @@ function ST.seedMap()
     if any then seedMap = m end
     return m
 end
+-- tag names resolved once per session (first use): a name 42.21's ItemTag lacks is logged once and that check is skipped,
+-- so hasTag never gets nil (Java would log a stack trace for every item in every container)
+local tagCache = nil
+local function resolveTags()
+    local t = {}
+    local names = { "IS_FIRE_FUEL" }
+    for _, tag in pairs(ST.TOOLS) do names[#names + 1] = tag end
+    for _, tag in ipairs(names) do
+        local v = nil
+        pcall(function() v = ItemTag[tag] end)
+        if v ~= nil then t[tag] = v else log("item tag " .. tag .. " is missing in this game version: that check is skipped") end
+    end
+    return t
+end
 local function tagged(item, tag)
-    local ok, yes = pcall(function() return item:hasTag(ItemTag[tag]) end)
+    if tagCache == nil then tagCache = resolveTags() end
+    local v = tagCache[tag]
+    if v == nil then return false end
+    local ok, yes = pcall(function() return item:hasTag(v) end)
     return ok and yes == true
 end
 local function fluid(item)
@@ -667,6 +697,7 @@ function ST.hourly(player, h)
         pcall(ST.sendReport, player)
         d.poke = nil
         -- old asks
+        for k, row in pairs(d.given) do if type(row) ~= "table" or (day - (tonumber(row.day) or -99)) > ST.GIVEN_DAYS then d.given[k] = nil end end
         for k in pairs(d.asked) do local dd = tonumber(string.match(k, ":(%d+)$")); if dd and dd < day - 1 then d.asked[k] = nil end end
     elseif d.poke ~= nil then
         local why = d.poke

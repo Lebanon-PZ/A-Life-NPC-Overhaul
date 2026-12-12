@@ -301,6 +301,14 @@ function W.choices(uid, brain)
     end
     return out
 end
+-- people the camp brain leaves alone: the Steward, the cook, and anyone on a job the Steward gave in the last 2 days.
+-- One table lookup per person per pass. A player's own order (lock, Work tab, talk) is handled by the callers and wins.
+function W.keeps(uid, cur)
+    uid = tostring(uid)
+    cur = cur or W.current(uid)
+    if cur == "steward" or cur == "cook" then return true end
+    return type(ALifeSteward) == "table" and fn(ALifeSteward, "keepsGiven") and ALifeSteward.keepsGiven(uid, cur) == true
+end
 -- one pass for the camp. Returns people moved.
 function W.pass(player, why)
     if not W.on() then return 0 end
@@ -315,8 +323,11 @@ function W.pass(player, why)
     -- guards first (camp brain): as many on guard as the brain's allocator wants, from those who may guard and are in earshot
     local moved = 0
     local todo = {}
+    local keptN = 0
     for _, uid in ipairs(people) do
-        if d.lock[uid] == nil and (brain or W.hasPrio(uid)) and W.inRange(uid, player) then todo[#todo + 1] = uid end
+        if d.lock[uid] == nil and (brain or W.hasPrio(uid)) and W.inRange(uid, player) then
+            if W.keeps(uid, cur[uid]) then keptN = keptN + 1 else todo[#todo + 1] = uid end
+        end
     end
     -- (no allocation yet: the brain's own reserve rule, minGuards)
     local guards = targets and math.floor(tonumber(targets.guard) or 0) or math.floor(tonumber(BRY() and BRY().num and BRY().num("minGuards")) or 1)
@@ -329,6 +340,11 @@ function W.pass(player, why)
                 if cur[uid] ~= "guard" and p >= 1 and not refusedToday(uid, "guard") then cands[#cands + 1] = { uid = uid, p = p } end
             end
             table.sort(cands, function(a, b) if a.p ~= b.p then return a.p < b.p end return a.uid < b.uid end)
+            -- short of guards only because the Steward / cook / woodcutters are kept: say so in the daily letter, once a day
+            if want > #cands and keptN > 0 and d.shortDay ~= K.day() and type(ALifeSteward) == "table" and fn(ALifeSteward, "report") then
+                d.shortDay = K.day()
+                pcall(ALifeSteward.report, "The camp is short of guards. The ones who could guard are keeping the books, the kitchen or the wood.")
+            end
             for i = 1, math.min(want, #cands) do
                 local uid = cands[i].uid
                 local ok, rwhy = W.give(uid, "guard", player)

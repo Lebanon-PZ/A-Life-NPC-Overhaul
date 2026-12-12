@@ -34,12 +34,13 @@ R.DEFAULTS = {
     realCarsSiphonKit = true,   -- siphoning another car needs a hose and a can on one of them
     realCarsPumpReach = 4,      -- tiles: a pump further than this needs a can carried to it
     realCarsBaseMargin = 10,    -- tiles around your base where nobody takes a car
+    realCarsThreatStart = true, -- Stage 9.6: no car trip starts while a player or zombie is already within A-Life's abort range (14 tiles)
 }
 R.FILE_KEYS = { "realCars", "realCarsReach", "realCarsChance", "realCarsTrips", "realCarsPlayerHours", "realCarsKeys",
-    "realCarsSiphonKit", "realCarsPumpReach", "realCarsBaseMargin" }
+    "realCarsSiphonKit", "realCarsPumpReach", "realCarsBaseMargin", "realCarsThreatStart" }
 
 R.off, R.hooked = R.off or {}, R.hooked or {}
-R.metrics = R.metrics or { newRefused = 0, moved = 0, keyRefused = 0, siphonNoKit = 0, pumpNoCan = 0, baseKept = 0, oursKept = 0 }
+R.metrics = R.metrics or { newRefused = 0, moved = 0, keyRefused = 0, siphonNoKit = 0, pumpNoCan = 0, baseKept = 0, oursKept = 0, threatSkips = 0 }
 R.inDepart = false
 
 local function PA() return type(ProjectALife) == "table" and ProjectALife or nil end
@@ -186,6 +187,19 @@ end
 ----------------------------------------------------------------------------------------------------------------
 -- hooks
 ----------------------------------------------------------------------------------------------------------------
+-- Stage 9.6: true when A-Life's own abort check (S.threatNear, 14 tiles) would end this group's trip at its first step.
+-- Same check, so the start rule and the abort rule always agree. Members without a loaded body are skipped; none loaded = allow.
+function R.threatAtStart(S, row)
+    if type(row) ~= "table" or type(row.members) ~= "table" or not fn(S, "threatNear") then return false end
+    local rows = {}
+    for _, m in ipairs(row.members) do
+        local shell = S.use("shell", m.uid, m.generation)
+        if shell ~= nil then rows[#rows + 1] = { uid = m.uid, shell = shell, dead = false } end
+    end
+    if #rows == 0 then return false end
+    return S.threatNear(nil, rows) == true
+end
+
 function R.hookCarLife(pa)
     local CL, S = pa.CarLife, pa.CarLifeServer
     if type(CL) ~= "table" or type(S) ~= "table" then return end
@@ -231,6 +245,21 @@ function R.hookCarLife(pa)
             R.inDepart = false
             if not r[1] then error(r[2], 0) end
             return r[2], r[3]
+        end
+    end)
+    -- Stage 9.6: a trip is not started with a threat already in range (it would end at once and block the group from the car for 10 min)
+    wrap(S, "begin", "startCheck", function(orig)
+        return function(row, car, info, now, ...)
+            if R.active() and R.setting("realCarsThreatStart") ~= false then
+                local ok, hit = R.guard("startCheck", R.threatAtStart, S, row)
+                if ok and hit then
+                    S.refuse("threat_at_start")
+                    if type(S.rollAt) == "table" and type(row) == "table" and row.id ~= nil then S.rollAt[row.id] = num(now, 0) + 60000 end
+                    R.metrics.threatSkips = (R.metrics.threatSkips or 0) + 1
+                    return nil
+                end
+            end
+            return orig(row, car, info, now, ...)
         end
     end)
 end
@@ -312,7 +341,7 @@ function R.hookCleanup(pa)
     end
 end
 
-R.HOOKS = { "options", "inBase", "carInfo", "fuelSources", "depart", "offlineEnabled", "createCar", "keys", "vehoffOn", "sweepOff" }
+R.HOOKS = { "options", "inBase", "carInfo", "fuelSources", "depart", "offlineEnabled", "createCar", "keys", "vehoffOn", "sweepOff", "startCheck" }
 function R.install()
     local pa = PA()
     if pa == nil then return 0, R.HOOKS end
@@ -350,6 +379,7 @@ function R.report()
     return "cars moved " .. t.moved .. ", cars from nothing refused " .. t.newRefused .. ", made-up keys refused " .. t.keyRefused
         .. ", siphon without hose+can " .. t.siphonNoKit .. ", far pump without can " .. t.pumpNoCan
         .. ", left alone: in your base " .. t.baseKept .. ", ours " .. t.oursKept
+        .. ", car trips not started, threat nearby: " .. (t.threatSkips or 0)
 end
 
 if type(Events) == "table" then
